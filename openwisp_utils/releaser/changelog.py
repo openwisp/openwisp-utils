@@ -432,7 +432,9 @@ def update_changelog_file(
     )
     if start_unreleased and not first_release:
         raise RuntimeError(f"Could not find a release heading in {changelog_path}.")
-    if first_release and (start_unreleased or (not is_md and not unreleased_match)):
+    if first_release and (
+        start_unreleased or (not is_md and not is_port and not unreleased_match)
+    ):
         # Keep the preamble outside the block that the next release will replace.
         insertion_point = first_release.start()
         new_content = (
@@ -442,7 +444,7 @@ def update_changelog_file(
             + "\n\n"
             + content[insertion_point:]
         )
-    elif not unreleased_match:
+    elif not unreleased_match and (not is_port or is_md or not first_release):
         # Fallback if no [Unreleased] section is found: insert after the main title.
         lines = content.splitlines(keepends=True)
         header_end_index = 1
@@ -478,8 +480,10 @@ def update_changelog_file(
                 ),
                 len(content),
             )
-        else:
+        elif unreleased_match:
             insertion_point = unreleased_match.end()
+        else:
+            insertion_point = first_release.start()
         new_content = (
             content[:insertion_point].rstrip()
             + "\n\n"

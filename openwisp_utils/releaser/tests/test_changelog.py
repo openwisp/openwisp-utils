@@ -1055,3 +1055,14 @@ def test_indented_markdown_release_excludes_history(project_dir, prefix):
         "1.4.0",
     )
     assert notes == f"## {prefix}1.4.0\n\n- New."
+
+
+def test_port_keeps_rst_release_order_without_unreleased_section(project_dir):
+    path = project_dir / "CHANGES.rst"
+    newer = "Version 1.4.0\n-------------\n\n- Newer release."
+    older = "Version 1.3.0\n-------------\n\n- Older release."
+    port = "Version 1.3.1\n-------------\n\n- Bugfix release."
+    title = "Changelog\n=========\n\n"
+    path.write_text(f"{title}{newer}\n\n{older}\n")
+    update_changelog_file(path.name, port, is_port=True)
+    assert path.read_text() == f"{title}{newer}\n\n{port}\n\n{older}\n"
