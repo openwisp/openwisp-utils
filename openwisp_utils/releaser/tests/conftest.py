@@ -170,6 +170,7 @@ def mock_checkout(mocker):
     checkout_class.root.return_value = Path.cwd()
     checkout = checkout_class.return_value
     checkout.expected = ["main", "base-tip"]
+    checkout.sync_branch.return_value = "base-tip"
     checkout.recovery = Recovery()
     checkout.edit.side_effect = lambda step, edit: (edit(), "file-diff")
     checkout.fingerprint.return_value = "file-diff"

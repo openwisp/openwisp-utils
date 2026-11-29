@@ -196,7 +196,7 @@ def _call_docstrfmt(file_path, *, raw_output=False):
     )
 
 
-def format_file_with_docstrfmt(file_path):
+def format_file_with_docstrfmt(file_path, *, interactive=True):
     """Format a file using `docstrfmt`."""
     while True:
         try:
@@ -204,6 +204,15 @@ def format_file_with_docstrfmt(file_path):
             print(f"✅ Formatted {file_path} successfully.")
             break
         except subprocess.CalledProcessError as e:
+            if not interactive:
+                # Planned edits run on a disposable copy. Editing the real
+                # file would not fix this run and could invalidate the plan.
+                raise RuntimeError(
+                    f"Could not format {file_path} while planning release edits:\n{e.stderr}"
+                    "\nNo planned edits were applied. Retry after fixing the formatter. "
+                    "If the source changelog needs changes, finish this step manually "
+                    "instead of editing the checkout and resuming."
+                ) from e
             print(
                 f"\n❌ ERROR: `docstrfmt` failed to format '{file_path}'.",
                 file=sys.stderr,

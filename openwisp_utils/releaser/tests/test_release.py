@@ -77,7 +77,6 @@ def test_release_body_is_normalized(
     run_release()
     if changelog_format == "rst":
         assert [call[0] for call in changelog.mock_calls] == [
-            "format_file",
             "format_review",
             "read_notes",
         ]
@@ -249,7 +248,7 @@ def test_port_changelog_to_main_flow(
     mock_questionary.select.return_value.ask.return_value = "main"
     port_changelog_to_main(mock_gh, mock_config_rst, "1.1.1", "- fix", "1.1.x")
     mock_gh.create_pr.assert_called_once()
-    mock_format_file.assert_called_once_with("CHANGES.rst")
+    mock_format_file.assert_called_once_with("CHANGES.rst", interactive=False)
 
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")

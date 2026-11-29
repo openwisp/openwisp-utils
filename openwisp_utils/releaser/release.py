@@ -148,7 +148,7 @@ def port_changelog_to_main(
         checkout.tracked_file(path)
         update_changelog_file(path, full_block_to_port, is_port=True)
         if not is_md:
-            format_file_with_docstrfmt(path)
+            format_file_with_docstrfmt(path, interactive=False)
 
     _, fingerprint = checkout.edit("Apply changelog port edits", edit)
     commit = checkout.commit(
@@ -206,6 +206,13 @@ def _start_release(state, directory, config, original_branch):
             "Check out the release base branch before running the releaser."
         )
     checkout.require_position()
+    # Select the version and generate notes from the same checkout revision.
+    old_tip = checkout.expected[1]
+    updated_tip = checkout.sync_branch(
+        "Update the base before planning the release", original_branch, tags=True
+    )
+    if updated_tip != old_tip:
+        config = load_config()
     is_bugfix = original_branch not in MAIN_BRANCHES
     release_type = "Bugfix" if is_bugfix else "Feature"
 
@@ -224,7 +231,7 @@ def _start_release(state, directory, config, original_branch):
         f"for version {new_version} on branch '{original_branch}'..."
     )
 
-    raw_changelog_block = run_git_cliff(new_version)
+    raw_changelog_block = run_git_cliff(new_version, pull=False)
     raw_changelog_block = raw_changelog_block.replace("#REPO#", config["repo"])
     if not raw_changelog_block:
         print("No changes found for the new release. Exiting.")
@@ -271,6 +278,7 @@ def _start_release(state, directory, config, original_branch):
         print("Release cancelled.")
         sys.exit(0)
 
+    checkout.require_position()
     saved_config = {
         name: config[name]
         for name in (
@@ -316,8 +324,6 @@ def _continue_release(state, gh):
         if config.get("version_path"):
             checkout.tracked_file(config["version_path"])
         update_changelog_file(changelog_path, release.approved_block)
-        if is_rst:
-            format_file_with_docstrfmt(changelog_path)
         return bump_version(config, new_version)
 
     was_bumped, automatic_edits = checkout.edit("Apply release file edits", edit)

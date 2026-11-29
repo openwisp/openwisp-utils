@@ -414,12 +414,13 @@ class ReleaseCheckout:
         return self._move(step, destination, move)
 
     @staticmethod
-    def fetch_branch(branch, *, from_push_destination=False):
+    def fetch_branch(branch, *, from_push_destination=False, tags=False):
         ref = f"refs/heads/{branch}"
+        option = "--tags" if tags else "--no-tags"
         if from_push_destination:
-            _read_push_destination("fetch", "--no-tags", ref=ref)
+            _read_push_destination("fetch", option, ref=ref)
         else:
-            git("fetch", "--no-tags", "origin", ref)
+            git("fetch", option, "origin", ref)
         return _output("rev-parse", "FETCH_HEAD")
 
     @staticmethod
@@ -430,9 +431,9 @@ class ReleaseCheckout:
         result.check_returncode()
         return True
 
-    def sync_branch(self, step, branch, *, contains=None, target=None):
+    def sync_branch(self, step, branch, *, contains=None, target=None, tags=False):
         def destination():
-            tip = target or self.fetch_branch(branch)
+            tip = target or self.fetch_branch(branch, tags=tags)
             if self.expected[0] != branch or not self.is_ancestor(
                 self.expected[1], tip
             ):

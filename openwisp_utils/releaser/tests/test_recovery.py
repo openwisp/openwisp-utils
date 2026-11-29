@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from openwisp_utils.releaser import recovery, release
+from openwisp_utils.releaser import recovery, release, utils
 
 
 def git(*args):
@@ -331,3 +331,44 @@ def test_resume_after_pushing_tag_with_separate_push_url(capsys, repository):
     assert "Reviewed notes" in gh.releases["1.3.0"]
     assert len(gh.prs) == 1
     assert "Next step: Push the signed release tag" in capsys.readouterr().out
+
+
+def test_release_selects_version_after_fast_forward(capsys, repository, mocker):
+    gh, _ = repository
+    tip = git("rev-parse", "HEAD")
+    Path("package.json").write_text('{"name": "example", "version": "1.3.0"}\n')
+    git("commit", "-am", "Upstream release")
+    git("push", "origin", "main")
+    git("reset", "--hard", tip)
+
+    generate = mocker.Mock(return_value="- A new feature.")
+    mocker.patch.object(release, "run_git_cliff", generate)
+    release.main()
+
+    generate.assert_called_once_with("1.4.0", pull=False)
+    assert list(gh.releases) == ["1.4.0"]
+    assert "1.4.0" in capsys.readouterr().out
+
+
+def test_formatter_failure_in_plan_does_not_prompt_to_edit_real_file(
+    repository, mocker
+):
+    path = Path("CHANGES.md")
+    before = path.read_bytes()
+    mocker.patch.object(
+        utils,
+        "_call_docstrfmt",
+        side_effect=subprocess.CalledProcessError(
+            1, "docstrfmt", stderr="syntax error"
+        ),
+    )
+    select = mocker.patch.object(utils.questionary, "select")
+    select.return_value.ask.return_value = "Abort the release process."
+    checkout = recovery.ReleaseCheckout(recovery.Recovery())
+    with pytest.raises(RuntimeError, match="syntax error"):
+        checkout.edit(
+            "Plan formatting",
+            lambda: utils.format_file_with_docstrfmt(str(path), interactive=False),
+        )
+    select.assert_not_called()
+    assert path.read_bytes() == before

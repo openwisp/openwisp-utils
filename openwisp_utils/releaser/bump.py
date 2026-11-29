@@ -37,7 +37,7 @@ def start_next_alpha(gh, base, released_version, next_version, *, checkout=None)
         if not version_paths:
             raise RuntimeError("Could not locate the version file for the alpha bump.")
         if config["changelog_format"] == "rst":
-            format_file_with_docstrfmt(config["changelog_path"])
+            format_file_with_docstrfmt(config["changelog_path"], interactive=False)
 
     _, fingerprint = checkout.edit("Apply alpha bump edits", edit)
     commit = checkout.commit("Commit the alpha bump", title, fingerprint)
