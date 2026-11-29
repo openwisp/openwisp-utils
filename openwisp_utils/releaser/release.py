@@ -330,12 +330,16 @@ def _continue_release(state, gh):
 
     pending = state.data["pending"]
     correction = (
-        changelog_path
+        {changelog_path, config.get("version_path")}
         if pending
         and pending["step"] == "Apply release file edits"
         and "intent" not in pending
         else None
     )
+    if correction is not None:
+        correction.discard(None)
+        if config.get("package_type") == "npm":
+            correction.update(("package-lock.json", "npm-shrinkwrap.json"))
     was_bumped, automatic_edits = checkout.edit(
         "Apply release file edits", edit, correction=correction
     )

@@ -573,11 +573,11 @@ class ReleaseCheckout:
                     ),
                 )
             )
-            if changes - {correction}:
+            if changes - correction:
                 raise RuntimeError(
                     "Unexpected tracked changes in the release checkout."
                 )
-            original = _file(self.tracked_file(correction))
+            original = {name: _file(self.tracked_file(name)) for name in changes}
         # Run existing generators (including Docker's Make target) in a
         # disposable checkout. A failed generator cannot leave real edits.
         root = Path.cwd()
@@ -585,11 +585,9 @@ class ReleaseCheckout:
             scratch = Path(scratch).resolve()
             with _scratch_git_environment():
                 git("clone", "--quiet", "--shared", "--no-checkout", str(root), scratch)
-                # Local filters are not copied by clone, but define the usable
-                # working-tree form of files in the original checkout.
+                # Conditional includes may apply to the original checkout only.
                 filters = git(
                     "config",
-                    "--local",
                     "--null",
                     "--get-regexp",
                     r"^filter\.",
@@ -603,7 +601,8 @@ class ReleaseCheckout:
                 git("checkout", "--detach", self.expected[1], cwd=scratch)
                 with _in_directory(scratch):
                     if correction is not None:
-                        _replace_file(Path.cwd() / correction, *original)
+                        for name, content in original.items():
+                            _replace_file(Path.cwd() / name, *content)
                     result = edit_files()
                     names = _output(
                         "diff", "--name-only", "--no-renames", "-z", "HEAD"
@@ -622,11 +621,18 @@ class ReleaseCheckout:
                 # Git applies clean filters and line-ending conversion before
                 # comparing a worktree file with the committed blob.
                 actual = _output("hash-object", f"--path={name}", "--", name)
-                if name != correction and actual != committed:
+                if (
+                    name not in (original if correction is not None else ())
+                    and actual != committed
+                ):
                     raise RuntimeError(
                         f"{name} changed before release edits were planned."
                     )
-                if name == correction and before != original:
+                if (
+                    correction is not None
+                    and name in original
+                    and before != original[name]
+                ):
                     raise RuntimeError(f"{name} changed while planning release edits.")
                 edits[name] = _edit(before, _file(scratch / name))
             return [edits, result]

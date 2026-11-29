@@ -157,8 +157,9 @@ edit release files while the releaser is processing them, because
 concurrent changes may be overwritten.
 
 If planning the initial release edits fails before a plan is recorded, you
-can correct the changelog in the release branch and rerun the command.
-Leave other tracked files and the index unchanged.
+can correct the changelog, version file, or npm lockfiles in the release
+branch and rerun the command. Leave other tracked files and the index
+unchanged.
 
 If planning the optional changelog port or alpha bump fails before any
 planned edits are applied, rerun the command and choose whether to retry

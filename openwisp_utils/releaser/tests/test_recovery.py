@@ -614,6 +614,7 @@ def test_skip_port_when_destination_update_fails(repository, mocker, planned):
 
 
 def test_release_commit_accepts_signoff_hook(repository):
+    git("config", "core.hooksPath", ".git/hooks")
     hook = Path(".git/hooks/prepare-commit-msg")
     hook.write_text(
         '#!/bin/sh\nprintf "\\nSigned-off-by: Release Test '
@@ -649,3 +650,44 @@ def test_release_clean_assume_unchanged_version(repository):
     git("update-index", "--no-assume-unchanged", "package.json")
     release.main()
     assert json.loads(git("show", "HEAD:package.json"))["version"] == "1.3.0"
+
+
+def test_correct_malformed_lockfile(repository):
+    lock = Path("package-lock.json")
+    lock.write_text("{invalid\n")
+    git("add", "package-lock.json")
+    git("commit", "-m", "Introduce invalid lockfile")
+    git("push", "origin", "main")
+    with pytest.raises(RuntimeError, match="Malformed JSON"):
+        release.main()
+    lock.write_text('{"version": "1.2.0"}\n')
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+
+
+def test_release_with_conditionally_included_git_filter(
+    repository, monkeypatch, tmp_path
+):
+    included = tmp_path / "filter-config"
+    included.write_text(
+        '[filter "release-test"]\n'
+        "\tclean = base64\n"
+        "\tsmudge = base64 -d\n"
+        "\trequired = true\n"
+    )
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[includeIf "gitdir:{Path.cwd()}/.git/"]\n\tpath = {included}\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    Path(".gitattributes").write_text("package.json filter=release-test\n")
+    git("add", ".gitattributes")
+    git("add", "--renormalize", "package.json")
+    git("commit", "-m", "Use conditionally included filter")
+    git("push", "origin", "main")
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
