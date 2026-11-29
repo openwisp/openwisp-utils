@@ -641,10 +641,12 @@ def test_alpha_rejects_symlinked_paths_before_editing(project_dir, mocker, path_
         "version_path": "package.json",
         "CURRENT_VERSION": [1, 3, 0, "final"],
     }
+    target = project_dir / "other-file"
+    target.touch()
     for key in ("changelog_path", "version_path"):
         path = project_dir / config[key]
         if key == path_key:
-            path.symlink_to("missing")
+            path.symlink_to(target.name)
         else:
             path.touch()
     mocker.patch("openwisp_utils.releaser.bump.load_config", return_value=config)
