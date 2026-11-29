@@ -50,7 +50,9 @@ class GitHub:
         response = retryable_request(method="get", url=url, headers=self.headers)
         return response.json().get("merged", False)
 
-    def create_release(self, tag_name, title, body, *, reconcile=False):
+    def create_release(
+        self, tag_name, title, body, *, reconcile=False, tag_object=None
+    ):
         """Publishes a release on GitHub."""
         url = f"{self.base_url}/releases"
         payload = {
@@ -62,7 +64,14 @@ class GitHub:
         }
         options = {}
         if reconcile:
-            options["before_retry"] = lambda: self._find_release(tag_name, title, body)
+
+            def before_retry():
+                existing = self._find_release(tag_name, title, body)
+                if tag_object and self.tag_object(tag_name) != tag_object:
+                    raise RuntimeError(f"Tag '{tag_name}' changed before publishing.")
+                return existing
+
+            options["before_retry"] = before_retry
         response = retryable_request(
             method="post", url=url, headers=self.headers, json=payload, **options
         )

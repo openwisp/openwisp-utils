@@ -329,6 +329,14 @@ class Recovery:
         # A process lock is released even if the releaser is killed. Hold it
         # across discovery, without blocking releases in other repositories.
         _make_state_directory(directory)
+        # The releaser assumes a trusted maintainer workstation, not a hostile
+        # shared host, but rejects a state directory other users can write.
+        info = directory.stat()
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise RuntimeError(
+                f"Recovery directory must be owned by the current user and "
+                f"not writable by others: {directory}"
+            )
         key = sha256(repo.encode()).hexdigest()
         with open(directory / f"{key}.lock", "a") as lock:
             try:

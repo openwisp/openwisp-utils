@@ -426,7 +426,11 @@ def _continue_release(state, gh):
             return gh.find_release(
                 new_version, release_title, release_body
             ) or gh.create_release(
-                new_version, release_title, release_body, reconcile=True
+                new_version,
+                release_title,
+                release_body,
+                reconcile=True,
+                tag_object=tag_object,
             )
         except SkipSignal:
             print(

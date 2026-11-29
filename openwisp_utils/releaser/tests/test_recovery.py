@@ -726,3 +726,12 @@ def test_release_with_core_attributes_file(repository, tmp_path):
     ):
         with pytest.raises(KeyboardInterrupt):
             release.main()
+
+
+def test_reject_shared_state_directory(tmp_path):
+    directory = tmp_path / "openwisp-releaser"
+    directory.mkdir()
+    directory.chmod(0o777)
+    with pytest.raises(RuntimeError, match="owned by the current user"):
+        with recovery.Recovery.lock(directory, "test/repo"):
+            pass
