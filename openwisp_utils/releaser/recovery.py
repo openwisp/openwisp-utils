@@ -598,6 +598,13 @@ class ReleaseCheckout:
                 for entry in filter(None, filters.stdout.split("\0")):
                     key, value = entry.split("\n", 1)
                     git("config", "--add", key, value, cwd=scratch)
+                # Clone omits repository-local attributes, which take priority
+                # over tracked attributes when selecting content filters.
+                attributes = Path(_output("rev-parse", "--git-path", "info/attributes"))
+                if attributes.is_file():
+                    (scratch / ".git/info/attributes").write_bytes(
+                        attributes.read_bytes()
+                    )
                 git("checkout", "--detach", self.expected[1], cwd=scratch)
                 with _in_directory(scratch):
                     if correction is not None:

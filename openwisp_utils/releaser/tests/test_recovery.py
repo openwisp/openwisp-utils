@@ -679,12 +679,29 @@ def test_release_with_conditionally_included_git_filter(
         "\trequired = true\n"
     )
     config = tmp_path / "gitconfig"
-    config.write_text(f'[includeIf "gitdir:{Path.cwd()}/.git/"]\n\tpath = {included}\n')
+    git_dir = git("rev-parse", "--absolute-git-dir")
+    config.write_text(f'[includeIf "gitdir:{git_dir}"]\n\tpath = {included}\n')
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     Path(".gitattributes").write_text("package.json filter=release-test\n")
     git("add", ".gitattributes")
     git("add", "--renormalize", "package.json")
     git("commit", "-m", "Use conditionally included filter")
+    git("push", "origin", "main")
+    assert not git("show", "HEAD:package.json").startswith("{")
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+
+
+def test_release_with_info_attributes_filter(repository):
+    git("config", "filter.release-test.clean", "base64")
+    git("config", "filter.release-test.smudge", "base64 -d")
+    git("config", "filter.release-test.required", "true")
+    Path(".git/info/attributes").write_text("package.json filter=release-test\n")
+    git("add", "--renormalize", "package.json")
+    git("commit", "-m", "Use local attributes")
     git("push", "origin", "main")
     with patch.object(
         recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
