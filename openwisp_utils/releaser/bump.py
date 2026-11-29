@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+from pathlib import Path
 
 from .changelog import start_unreleased_section
 from .config import load_config
@@ -47,6 +48,24 @@ def start_next_alpha(gh, base, released_version, next_version):
             f"Could not verify the final {released_version} version on '{base}'. "
             "Review the branch before bumping to alpha."
         )
+    changelog = config["changelog_path"]
+    version_path = config["version_path"]
+    checkout = Path(git("rev-parse", "--show-toplevel")).resolve()
+    # The just-pulled tree must not redirect either write outside the checkout.
+    for name in (changelog, version_path):
+        path = Path.cwd() / name
+        if (
+            not path.is_relative_to(checkout)
+            or path.resolve() != path
+            or not path.is_file()
+        ):
+            raise RuntimeError(f"{name} must be a regular file inside the checkout.")
+    try:
+        git("ls-files", "--error-unmatch", "--", changelog, version_path)
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(
+            "The changelog and version file must be tracked by Git."
+        ) from e
     branch = f"chore/bump-version-{next_version}"
     title = f"[bump] Bumped version to {next_version} alpha"
     git("checkout", "-b", branch)
@@ -56,7 +75,6 @@ def start_next_alpha(gh, base, released_version, next_version):
     version_paths = bump_version_files(config, next_version, alpha=True)
     if not version_paths:
         raise RuntimeError("Could not locate the version file for the alpha bump.")
-    changelog = config["changelog_path"]
     if config["changelog_format"] == "rst":
         format_file_with_docstrfmt(changelog)
     git("commit", "-m", title, "--", changelog, *version_paths)
