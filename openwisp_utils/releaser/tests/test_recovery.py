@@ -562,3 +562,49 @@ def test_publish_requires_signed_tag_in_github_repository(repository, mocker):
         release.main()
     assert not gh.releases
     assert git("ls-remote", "--refs", "origin", "refs/tags/1.3.0")
+
+
+def test_release_plan_accepts_clean_crlf_version_file(repository):
+    Path(".gitattributes").write_text("package.json text eol=crlf\n")
+    git("add", ".gitattributes")
+    git("commit", "-m", "Use CRLF for version file")
+    git("push", "origin", "main")
+    Path("package.json").unlink()
+    git("checkout", "--", "package.json")
+    assert b"\r\n" in Path("package.json").read_bytes()
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+
+
+@pytest.mark.parametrize("repository", ["1.2"], indirect=True)
+def test_skip_port_when_destination_update_fails(repository, mocker):
+    gh, state_dir = repository
+    gh.port = True
+    sync = recovery.ReleaseCheckout.sync_branch
+
+    def fail_port(checkout, step, *args, **kwargs):
+        if step == "Update the changelog port destination":
+
+            def fail():
+                raise RuntimeError("Destination update failed")
+
+            return checkout.recovery.run(step, fail)
+        return sync(checkout, step, *args, **kwargs)
+
+    with patch.object(recovery.ReleaseCheckout, "sync_branch", fail_port):
+        with pytest.raises(RuntimeError, match="Destination update failed"):
+            release.main()
+    select = mocker.patch.object(
+        release.questionary,
+        "select",
+        return_value=mocker.Mock(ask=lambda: "Skip the optional step"),
+    )
+    release.main()
+    state = json.loads(next(state_dir.rglob("state.json")).read_text())
+    assert state["complete"]
+    assert git("branch", "--show-current") == "1.2"
+    select.assert_called_once()
+    assert ("chore/port-changelog-1.2.1", "main") not in gh.prs

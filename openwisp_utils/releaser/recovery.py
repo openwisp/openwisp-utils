@@ -273,6 +273,10 @@ class Recovery:
             "Apply changelog port edits": ("Create the changelog port branch", "port"),
             "Create the alpha bump branch": (None, "alpha"),
             "Create the changelog port branch": (None, "port"),
+            "Update the alpha bump base": (None, "alpha"),
+            "Choose the changelog port destination": (None, "port"),
+            "Check out the changelog port destination": (None, "port"),
+            "Update the changelog port destination": (None, "port"),
         }
         if not self.confirm_resume or not pending or pending["step"] not in steps:
             return
@@ -588,8 +592,11 @@ class ReleaseCheckout:
             edits = {}
             for name in filter(None, names):
                 before = _file(root / name)
-                committed = git("show", f"HEAD:{name}", text=False).stdout
-                if name != correction and before[0] != committed:
+                committed = _output("rev-parse", f"HEAD:{name}")
+                # Git applies clean filters and line-ending conversion before
+                # comparing a worktree file with the committed blob.
+                actual = _output("hash-object", f"--path={name}", "--", name)
+                if name != correction and actual != committed:
                     raise RuntimeError(
                         f"{name} changed before release edits were planned."
                     )
