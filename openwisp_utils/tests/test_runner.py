@@ -609,7 +609,11 @@ class TestFocusedPytestDispatch(unittest.TestCase):
     def test_prepares_pytest_nodes_and_flags(self):
         pattern = compile_test_label_pattern(module_roots=("example.tests",))
         labels, flags = parse_test_arguments(
-            ["example.tests.test_websockets.TestSocket.test_connect", "--failfast"],
+            [
+                "example.tests.test_websockets.TestSocket.test_connect",
+                "--failfast",
+                "--noinput",
+            ],
             pattern,
             ("--failfast", "--noinput"),
         )
@@ -643,4 +647,13 @@ class TestFocusedPytestDispatch(unittest.TestCase):
         labels, flags = parse_test_arguments(["example.tests.test_other"], pattern)
         with patch.object(sys, "argv", ["runtests.py", "test", "label"]):
             self.assertIsNone(prepare_focused_pytest_tests(labels, flags, {}))
+            self.assertEqual(sys.argv, ["runtests.py", "test", "label"])
+
+    def test_rejects_unsupported_pytest_flags_without_changing_arguments(self):
+        pattern = compile_test_label_pattern(module_roots=("example.tests",))
+        labels, _ = parse_test_arguments(["example.tests.test_websockets"], pattern)
+        modules = {"example.tests.test_websockets": "example/tests/test_websockets.py"}
+        with patch.object(sys, "argv", ["runtests.py", "test", "label"]):
+            with self.assertRaises(InvalidTestArgument):
+                prepare_focused_pytest_tests(labels, ["--keepdb"], modules)
             self.assertEqual(sys.argv, ["runtests.py", "test", "label"])
