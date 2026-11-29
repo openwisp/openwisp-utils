@@ -13,9 +13,10 @@ from .utils import _call_docstrfmt
 
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
-# After docstrfmt, '-' starts a sibling release-level section and '=' starts
-# a parent-level section. Leave any explicit targets attached to that heading.
-RST_SECTION_END = r"(?=\n\n(?:\.\. _[^\n]+:[ \t]*\n\n)*\S[^\n]*\n(?:-{2,}|={2,})$|\Z)"
+# After docstrfmt, '=' starts a parent-level section and '-' starts a sibling
+# release-level section. Leave any explicit targets attached to their heading.
+RST_HEADING_START = r"\n\n(?:\.\. _[^\n]+:[ \t]*\n\n)*\S[^\n]*\n"
+RST_SECTION_END = rf"(?={RST_HEADING_START}(?:-{{2,}}|={{2,}})$|\Z)"
 
 
 def _get_changelog_line_content(line):
@@ -467,9 +468,17 @@ def update_changelog_file(
         version_match = version_header_regex.search(new_block)
         if version_match:
             version = tuple(map(int, version_match.groups()))
+            history_end = len(content)
+            if not is_md:
+                history_start = (unreleased_match or first_release).start()
+                next_parent = re.compile(
+                    rf"{RST_HEADING_START}={{2,}}$", re.MULTILINE
+                ).search(content, history_start)
+                if next_parent:
+                    history_end = next_parent.start()
             release_matches = [
                 match
-                for match in version_header_regex.finditer(content)
+                for match in version_header_regex.finditer(content, 0, history_end)
                 if not re.search(markdown_marker, match.group(), re.IGNORECASE)
             ]
             insertion_point = next(
@@ -478,7 +487,7 @@ def update_changelog_file(
                     for match in release_matches
                     if tuple(map(int, match.groups())) < version
                 ),
-                len(content),
+                history_end,
             )
         elif unreleased_match:
             insertion_point = unreleased_match.end()

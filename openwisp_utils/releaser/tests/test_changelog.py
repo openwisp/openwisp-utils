@@ -1066,3 +1066,13 @@ def test_port_keeps_rst_release_order_without_unreleased_section(project_dir):
     path.write_text(f"{title}{newer}\n\n{older}\n")
     update_changelog_file(path.name, port, is_port=True)
     assert path.read_text() == f"{title}{newer}\n\n{port}\n\n{older}\n"
+
+
+def test_oldest_rst_port_stays_in_changelog(project_dir):
+    path = project_dir / "CHANGES.rst"
+    changelog = "Changelog\n=========\n\nVersion 2.0.0\n-------------\n\n- Latest."
+    appendix = "Appendix\n========\n\n- Unrelated."
+    port = "Version 1.3.1\n-------------\n\n- Bugfix release."
+    path.write_text(f"{changelog}\n\n{appendix}\n")
+    update_changelog_file(path.name, port, is_port=True)
+    assert path.read_text() == f"{changelog}\n\n{port}\n\n{appendix}\n"
