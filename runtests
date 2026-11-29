@@ -22,11 +22,12 @@ def main():
             [
                 "coverage",
                 "run",
-                "runtests.py",
+                "./runtests",
+                "--suite",
                 "--parallel",
                 "--exclude-tag=selenium_tests",
             ],
-            ["coverage", "run", "runtests.py", "--tag=selenium_tests"],
+            ["coverage", "run", "./runtests", "--suite", "--tag=selenium_tests"],
             ["coverage", "combine"],
             ["coverage", "xml"],
         ):
@@ -36,6 +37,34 @@ def main():
         return 0
 
     arguments = sys.argv[1:]
+    if arguments[0] == "--suite":
+        allowed_suites = (
+            ["--parallel"],
+            ["--parallel", "--exclude-tag=selenium_tests"],
+            ["--tag=selenium_tests"],
+        )
+        if arguments[1:] not in allowed_suites:
+            print("Unsupported test argument", file=sys.stderr)
+            return 2
+        sys.path.insert(0, "tests")
+        os.environ["GITHUB_TOKEN"] = ""
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "openwisp2.settings")
+        from django.core.management import execute_from_command_line
+
+        sys.argv[1:] = [
+            "test",
+            "test_project",
+            "openwisp_utils.metric_collection",
+            "openwisp_utils.tests",
+            *arguments[1:],
+        ]
+        execute_from_command_line(sys.argv)
+        if "--tag=selenium_tests" in arguments:
+            return 0
+        import pytest
+
+        return pytest.main(["openwisp_utils/releaser/tests"])
+
     try:
         if any("/" in argument for argument in arguments):
             pattern = compile_test_file_pattern("openwisp_utils/releaser/tests")
