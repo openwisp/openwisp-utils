@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -160,14 +161,14 @@ def bump_version_files(config, new_version, *, alpha=False):
         new_content = handler(content, new_version, version_path, version_type="alpha")
     else:
         new_content = handler(content, new_version, version_path)
+    paths = [version_path]
+    if package_type == "npm":
+        paths.extend(_update_npm_lockfiles(json.loads(new_content)["version"]))
     # A handler may return None to signal it already wrote the file itself
     # (e.g. docker-openwisp delegates the write to ``make bump``).
     if new_content is not None:
         with open(version_path, "w") as f:
             f.write(new_content)
-    paths = [version_path]
-    if package_type == "npm":
-        paths.extend(_update_npm_lockfiles(json.loads(new_content)["version"]))
     return paths
 
 
@@ -211,27 +212,39 @@ def supports_alpha(config):
 
 
 def _update_npm_lockfiles(version):
+    names = ("package-lock.json", "npm-shrinkwrap.json")
     tracked = subprocess.run(
-        ["git", "ls-files", "--", "package-lock.json", "npm-shrinkwrap.json"],
+        ["git", "ls-files", "--full-name", "-z", "--", *names],
         check=True,
         capture_output=True,
         text=True,
-    ).stdout.splitlines()
-    for path in tracked:
+    ).stdout.split("\0")
+    paths = [name for name in names if name in tracked]
+    for path in paths:
+        if os.path.islink(path):
+            raise RuntimeError(f"{path} is a symlink. Use a regular npm lockfile.")
+    for path in paths:
         _update_npm_lock_version(path, version)
-    return tracked
+    return paths
 
 
 def _update_npm_lock_version(path, version):
     """Update root metadata without running npm lifecycle scripts or resolving dependencies."""
-    with open(path, encoding="utf-8") as lockfile:
+
+    # Read and write through one descriptor without following a replaced link.
+    def opener(filename, flags):
+        return os.open(filename, flags | getattr(os, "O_NOFOLLOW", 0))
+
+    with open(path, "r+", encoding="utf-8", opener=opener) as lockfile:
         try:
             lock = json.load(lockfile)
         except json.JSONDecodeError as e:
             raise RuntimeError(f"Malformed JSON in {path}: {e}") from e
-    lock["version"] = version
-    # Lockfile versions 2 and 3 also record the root package under the empty path.
-    if "" in lock.get("packages", {}):
-        lock["packages"][""]["version"] = version
-    with open(path, "w", encoding="utf-8") as lockfile:
-        lockfile.write(json.dumps(lock, indent=2, ensure_ascii=False) + "\n")
+        lock["version"] = version
+        # Lockfile versions 2 and 3 record the root package under the empty path.
+        if "" in lock.get("packages", {}):
+            lock["packages"][""]["version"] = version
+        content = json.dumps(lock, indent=2, ensure_ascii=False) + "\n"
+        lockfile.seek(0)
+        lockfile.write(content)
+        lockfile.truncate()

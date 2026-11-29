@@ -5,6 +5,7 @@ from unittest.mock import mock_open, patch
 import pytest
 from openwisp_utils.releaser.version import (
     bump_version,
+    bump_version_files,
     determine_new_version,
     get_current_version,
 )
@@ -415,3 +416,20 @@ def test_bump_npm_version_from_alpha_updates_tracked_lock(project_dir, init_git_
         "packages": {"": {"version": "1.4.0"}},
     }
     assert json.loads(untracked.read_text())["version"] == "1.4.0-alpha"
+
+
+@pytest.mark.parametrize("lockfile", ["package-lock.json", "npm-shrinkwrap.json"])
+@pytest.mark.parametrize("alpha", [False, True])
+def test_bump_npm_rejects_symlinked_lockfile(
+    project_dir, init_git_repo, lockfile, alpha
+):
+    init_git_repo(project_dir)
+    manifest = project_dir / "package.json"
+    original = '{"version": "1.3.0"}\n'
+    manifest.write_text(original)
+    (project_dir / lockfile).symlink_to("missing.json")
+    subprocess.run(["git", "add", "--", lockfile], check=True, capture_output=True)
+    config = {"version_path": manifest.name, "package_type": "npm"}
+    with pytest.raises(RuntimeError, match=rf"{lockfile} is a symlink"):
+        bump_version_files(config, "1.4.0", alpha=alpha)
+    assert manifest.read_text() == original
