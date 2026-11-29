@@ -328,7 +328,17 @@ def _continue_release(state, gh):
         update_changelog_file(changelog_path, release.approved_block)
         return bump_version(config, new_version)
 
-    was_bumped, automatic_edits = checkout.edit("Apply release file edits", edit)
+    pending = state.data["pending"]
+    correction = (
+        changelog_path
+        if pending
+        and pending["step"] == "Apply release file edits"
+        and "intent" not in pending
+        else None
+    )
+    was_bumped, automatic_edits = checkout.edit(
+        "Apply release file edits", edit, correction=correction
+    )
 
     def begin_review():
         checkout.require_position(clean=False)
@@ -405,6 +415,7 @@ def _continue_release(state, gh):
         if (
             checkout.remote_ref(tag_ref) != tag_object
             or checkout.local_ref(tag_ref) != tag_object
+            or gh.tag_object(new_version) != tag_object
         ):
             raise RuntimeError(f"Tag '{new_version}' changed before publishing.")
         try:

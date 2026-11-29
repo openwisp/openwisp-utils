@@ -154,7 +154,15 @@ reports the conflict before proceeding. Restore the expected branch or
 files and run the command again. If you were interrupted during the review
 prompt, resume there to finish editing the notes.
 
+If planning the initial release edits fails before a plan is recorded, you
+can correct the changelog in the release branch and rerun the command.
+Leave other tracked files and the index unchanged.
+
 If planning the optional changelog port or alpha bump fails before any
 planned edits are applied, rerun the command and choose whether to retry
 or skip that optional step. After skipping, complete it manually if
 needed.
+
+When resuming after a signed tag was created but not recorded, Git must be
+able to verify the tag using the configured signing key and trust
+settings.

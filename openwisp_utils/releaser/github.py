@@ -40,7 +40,7 @@ class GitHub:
         pull = response.json()
         # A recovered POST comes from the filtered pull request list.
         if isinstance(pull, list):
-            pull = pull[0]
+            pull = self._matching_pr(pull, head, base, commit)
         return pull["html_url"]
 
     def is_pr_merged(self, pr_url):
@@ -143,22 +143,31 @@ class GitHub:
         pulls = response.json()
         if not pulls:
             return None
-        pull = pulls[0]
-        head_repo = pull["head"]["repo"] or {}
-        if (
-            len(pulls) != 1
-            or head_repo.get("full_name", "").lower() != self.repo.lower()
-            or pull["head"]["sha"] != commit
-            or (pull["state"] == "closed" and not pull.get("merged_at"))
-        ):
+        self._matching_pr(pulls, head, base, commit)
+        return response
+
+    def _matching_pr(self, pulls, head, base, commit):
+        matches = [
+            pull
+            for pull in pulls
+            if (pull["head"]["repo"] or {}).get("full_name", "").lower()
+            == self.repo.lower()
+            and pull["head"]["sha"] == commit
+            and (pull["state"] == "open" or pull.get("merged_at"))
+        ]
+        if len(matches) != 1:
             raise RuntimeError(
                 f"An unexpected pull request exists for '{head}' into '{base}'."
             )
-        return response
+        return matches[0]
 
     def find_pr(self, head, base, commit):
         response = self._find_pr(head, base, commit)
-        return response.json()[0]["html_url"] if response else None
+        return (
+            self._matching_pr(response.json(), head, base, commit)["html_url"]
+            if response
+            else None
+        )
 
     def merged_commit(self, pr_url, base, commit):
         pr_number = pr_url.split("/")[-1]
@@ -199,3 +208,17 @@ class GitHub:
     def find_release(self, tag, title, body):
         response = self._find_release(tag, title, body)
         return response.json()["html_url"] if response else None
+
+    def tag_object(self, tag):
+        response = retryable_request(
+            method="get",
+            url=f"{self.base_url}/git/ref/tags/{tag}",
+            headers=self.headers,
+            allowed_status=(404,),
+        )
+        if response.status_code == 404:
+            return None
+        ref = response.json()
+        if ref["ref"] != f"refs/tags/{tag}" or ref["object"]["type"] != "tag":
+            raise RuntimeError(f"GitHub tag '{tag}' is not the expected annotated tag.")
+        return ref["object"]["sha"]

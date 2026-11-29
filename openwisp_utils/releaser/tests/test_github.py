@@ -176,3 +176,60 @@ def test_find_release_allows_missing_release(github_client, mocker):
     )
     assert github_client.find_release("1.3.0", "Release", "Reviewed notes.") is None
     request.assert_called_once()
+
+
+def test_find_pr_ignores_closed_replacement_candidates(github_client, mocker):
+    closed = {
+        "head": {"repo": {"full_name": "owner/repo"}, "sha": "commit"},
+        "state": "closed",
+        "merged_at": None,
+        "html_url": "https://github.com/owner/repo/pull/1",
+    }
+    replacement = {
+        **closed,
+        "state": "open",
+        "html_url": "https://github.com/owner/repo/pull/2",
+    }
+    mocker.patch(
+        "openwisp_utils.releaser.github.retryable_request",
+        return_value=mock_response(json_data=[closed, replacement]),
+    )
+    assert (
+        github_client.find_pr("release/1.3.0", "main", "commit")
+        == replacement["html_url"]
+    )
+
+
+@pytest.mark.parametrize("timeout", [None, 5])
+def test_retryable_request_respects_explicit_timeout(mocker, timeout):
+    from openwisp_utils.releaser.utils import retryable_request
+
+    request = mocker.patch(
+        "openwisp_utils.releaser.utils.requests.request", return_value=mock_response()
+    )
+    retryable_request(method="get", url="https://example.com", timeout=timeout)
+    assert request.call_args.kwargs["timeout"] == timeout
+
+
+def test_retryable_request_has_default_timeout(mocker):
+    from openwisp_utils.releaser.utils import retryable_request
+
+    request = mocker.patch(
+        "openwisp_utils.releaser.utils.requests.request", return_value=mock_response()
+    )
+    retryable_request(method="get", url="https://example.com")
+    assert request.call_args.kwargs["timeout"] == 30
+
+
+def test_tag_object_lookup(github_client, mocker):
+    request = mocker.patch(
+        "openwisp_utils.releaser.github.retryable_request",
+        return_value=mock_response(
+            json_data={
+                "ref": "refs/tags/1.3.0",
+                "object": {"type": "tag", "sha": "abc"},
+            }
+        ),
+    )
+    assert github_client.tag_object("1.3.0") == "abc"
+    assert request.call_args.kwargs["url"].endswith("/git/ref/tags/1.3.0")

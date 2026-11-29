@@ -9,6 +9,17 @@ from openwisp_utils.releaser.recovery import Recovery, ReleaseCheckout
 
 @pytest.fixture
 def project_dir(tmp_path, monkeypatch):
+    # Tests create real Git repositories and must not inherit a caller's
+    # repository overrides, such as those present in a Git hook.
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_COMMON_DIR",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -172,7 +183,7 @@ def mock_checkout(mocker):
     checkout.expected = ["main", "base-tip"]
     checkout.sync_branch.return_value = "base-tip"
     checkout.recovery = Recovery()
-    checkout.edit.side_effect = lambda step, edit: (edit(), "file-diff")
+    checkout.edit.side_effect = lambda step, edit, **kwargs: (edit(), "file-diff")
     checkout.fingerprint.return_value = "file-diff"
     checkout.create_branch.return_value = ["release/1.3.0", "base-tip"]
     checkout.commit.return_value = "release-commit"
@@ -276,6 +287,7 @@ def mock_all(mocker, mock_checkout, tmp_path, monkeypatch):
     mock_gh_instance.create_pr.side_effect = ["http://pr.url/1", "http://pr.url/2"]
     mock_gh_instance.find_pr.return_value = None
     mock_gh_instance.find_release.return_value = None
+    mock_gh_instance.tag_object.return_value = "tag-object"
     mock_gh_instance.merged_commit.return_value = "merge-commit"
     mock_gh_instance.create_release.return_value = "http://release.url/1"
 

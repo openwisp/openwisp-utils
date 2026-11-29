@@ -17,6 +17,7 @@ class SkipSignal(Exception):
 
 def retryable_request(*, before_retry=None, allowed_status=(), **kwargs):
     """Executes a requests call and provides a retry/skip/abort prompt on failure."""
+    kwargs.setdefault("timeout", 30)
     while True:
         try:
             response = requests.request(**kwargs)
@@ -210,8 +211,8 @@ def format_file_with_docstrfmt(file_path, *, interactive=True):
                 raise RuntimeError(
                     f"Could not format {file_path} while planning release edits:\n{e.stderr}"
                     "\nNo planned edits were applied. Retry after fixing the formatter. "
-                    "If the source changelog needs changes, finish this step manually "
-                    "instead of editing the checkout and resuming."
+                    "If an optional step needs manual changes, leave the checkout "
+                    "unchanged, rerun the releaser, and skip the optional step first."
                 ) from e
             print(
                 f"\n❌ ERROR: `docstrfmt` failed to format '{file_path}'.",

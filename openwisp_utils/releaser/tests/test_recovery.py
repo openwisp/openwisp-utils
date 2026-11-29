@@ -94,6 +94,18 @@ def repository(project_dir, monkeypatch, mocker, request):
                 assert self.releases[tag] == body
                 return f"https://github.com/test/repo/releases/tag/{tag}"
 
+        def tag_object(self, tag):
+            # The bare push destination stands in for GitHub's API repository.
+            destination = (
+                origin.parent / "push.git" if self.separate_push_destination else origin
+            )
+            return (
+                git("ls-remote", "--refs", str(destination), f"refs/tags/{tag}").split(
+                    "\t"
+                )[0]
+                or None
+            )
+
         def create_release(self, tag, title, body, **kwargs):
             assert tag not in self.releases, "Duplicate GitHub release"
             self.releases[tag] = body
@@ -437,3 +449,116 @@ def test_skip_changelog_port_after_plan_failure(repository, mocker):
     assert state["complete"]
     assert git("branch", "--show-current") == "1.2"
     assert list(gh.releases) == ["1.2.1"]
+
+
+def test_remote_ref_requires_exact_match(repository):
+    git("tag", "archive/refs/tags/1.3.0")
+    git("push", "origin", "refs/tags/archive/refs/tags/1.3.0")
+    assert recovery.ReleaseCheckout.remote_ref("refs/tags/1.3.0") is None
+
+
+def test_release_does_not_overwrite_assume_unchanged_file(repository):
+    git("update-index", "--assume-unchanged", "CHANGES.md")
+    path = Path("CHANGES.md")
+    path.write_text(path.read_text() + "\nLocal notes.\n")
+    with pytest.raises(RuntimeError, match="CHANGES.md"):
+        release.main()
+    assert "Local notes." in path.read_text()
+
+
+def test_skip_optional_alpha_when_branch_already_exists(repository, mocker):
+    gh, state_dir = repository
+    gh.alpha = True
+    git("branch", "chore/bump-version-1.4.0")
+    with pytest.raises(RuntimeError, match="already exists"):
+        release.main()
+    mocker.patch.object(
+        release.questionary,
+        "select",
+        return_value=mocker.Mock(ask=lambda: "Skip the optional step"),
+    )
+    release.main()
+    state = json.loads(next(state_dir.rglob("state.json")).read_text())
+    assert state["complete"]
+    assert git("branch", "--show-current") == "main"
+    assert git("rev-parse", "chore/bump-version-1.4.0") != git("rev-parse", "HEAD")
+
+
+def test_scratch_plan_ignores_git_work_tree(repository, monkeypatch):
+    checkout = recovery.ReleaseCheckout(recovery.Recovery())
+    original = Path("CHANGES.md").read_bytes()
+    monkeypatch.setenv("GIT_WORK_TREE", str(Path.cwd()))
+
+    def edit():
+        path = Path("CHANGES.md")
+        path.write_text(path.read_text() + "\nPlanned notes.\n")
+
+    checkout.edit("Edit test file", edit)
+    assert Path("CHANGES.md").read_bytes() != original
+    assert "Planned notes." in Path("CHANGES.md").read_text()
+
+
+def test_state_creation_syncs_parent_directory(repository, mocker):
+    _, state_dir = repository
+    sync = mocker.spy(recovery, "_sync_directory")
+    directory = state_dir / "new"
+    with recovery.Recovery.lock(directory, "test/repo"):
+        state = recovery.Recovery()
+        state.start(directory, "test/repo", "main", "9.0.0")
+    synced = [call.args[0] for call in sync.call_args_list]
+    assert state_dir in synced
+    assert directory in synced
+
+
+def test_reused_release_tag_must_have_valid_signature(repository):
+    state_dir = Path.cwd().parent / "journal"
+    state_dir.mkdir()
+    state = recovery.Recovery()
+    checkout = recovery.ReleaseCheckout(state)
+    state.start(state_dir, "test/repo", "main", "1.3.0")
+    state.data["pending"] = {
+        "step": "Sign tag",
+        "intent": checkout.expected[1],
+    }
+    state._save()
+    payload = (
+        f"object {checkout.expected[1]}\ntype commit\ntag 1.3.0\n"
+        "tagger Test <test@example.com> 1730000000 +0000\n\n"
+        "Version 1.3.0\n-----BEGIN PGP SIGNATURE-----\nforged\n"
+    )
+    object_id = subprocess.run(
+        ["git", "hash-object", "-t", "tag", "-w", "--stdin"],
+        input=payload,
+        text=True,
+        check=True,
+        capture_output=True,
+    ).stdout.strip()
+    git("update-ref", "refs/tags/1.3.0", object_id)
+    with pytest.raises(RuntimeError, match="signature"):
+        checkout.tag("Sign tag", "1.3.0", "Version 1.3.0", checkout.expected[1])
+
+
+def test_correct_changelog_after_release_plan_failure(repository):
+    path = Path("CHANGES.md")
+    original = path.read_text()
+    path.write_text(original + "\n```python\nprint(1)\n```\n")
+    git("commit", "-am", "Add example")
+    git("push", "origin", "main")
+    with pytest.raises(RuntimeError, match="contains fenced code"):
+        release.main()
+    path.write_text(original)
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    assert "1.3.0" in path.read_text()
+
+
+def test_publish_requires_signed_tag_in_github_repository(repository, mocker):
+    gh, _ = repository
+    mocker.patch.object(gh, "tag_object", return_value=None)
+    with pytest.raises(RuntimeError, match="Tag '1.3.0' changed"):
+        release.main()
+    assert not gh.releases
+    assert git("ls-remote", "--refs", "origin", "refs/tags/1.3.0")

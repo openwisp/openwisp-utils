@@ -41,11 +41,26 @@ def _replace_file(path, content, mode):
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
-    directory = os.open(path.parent, os.O_RDONLY)
+    _sync_directory(path.parent)
+
+
+def _sync_directory(path):
+    directory = os.open(path, os.O_RDONLY)
     try:
         os.fsync(directory)
     finally:
         os.close(directory)
+
+
+def _make_state_directory(path):
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        _sync_directory(directory.parent)
 
 
 @contextmanager
@@ -56,6 +71,25 @@ def _in_directory(path):
         yield
     finally:
         os.chdir(previous)
+
+
+@contextmanager
+def _scratch_git_environment():
+    # Git location overrides would redirect scratch operations into the caller's
+    # checkout, including subprocesses launched by the edit generator.
+    names = (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_COMMON_DIR",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    )
+    saved = {name: os.environ.pop(name) for name in names if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
 
 
 def _origin():
@@ -166,7 +200,7 @@ class Recovery:
             raise RuntimeError(
                 f"Recovery state already exists for {repo} {base} {version}: {path}"
             )
-        path.parent.mkdir(mode=0o700, exist_ok=True)
+        _make_state_directory(path.parent)
         self.path = path
         self.data.update(
             schema=1,
@@ -237,12 +271,16 @@ class Recovery:
         steps = {
             "Apply alpha bump edits": ("Create the alpha bump branch", "alpha"),
             "Apply changelog port edits": ("Create the changelog port branch", "port"),
+            "Create the alpha bump branch": (None, "alpha"),
+            "Create the changelog port branch": (None, "port"),
         }
         if not self.confirm_resume or not pending or pending["step"] not in steps:
             return
         branch_step, label = steps[pending["step"]]
         # A partially applied edit must be reconciled, not silently abandoned.
-        if "intent" in pending or branch_step not in self.data["steps"]:
+        if "intent" in pending or (
+            branch_step is not None and branch_step not in self.data["steps"]
+        ):
             return
         self._offer_resume(pending["step"])
         choice = questionary.select(
@@ -254,9 +292,10 @@ class Recovery:
         if choice != "Skip the optional step":
             return
         checkout.require_position()
-        branch, tip = self.data["steps"][branch_step]
-        if checkout.position() != [branch, tip]:
-            raise RuntimeError(f"Expected optional branch '{branch}' at {tip}.")
+        if branch_step is not None:
+            branch, tip = self.data["steps"][branch_step]
+            if checkout.position() != [branch, tip]:
+                raise RuntimeError(f"Expected optional branch '{branch}' at {tip}.")
         if checkout.local_ref(f"refs/heads/{self.data['base']}") is None:
             raise RuntimeError(f"Release base '{self.data['base']}' is missing.")
         self.data["pending"] = {"step": "Return to the release base after skipping"}
@@ -280,7 +319,7 @@ class Recovery:
     def lock(directory, repo):
         # A process lock is released even if the releaser is killed. Hold it
         # across discovery, without blocking releases in other repositories.
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _make_state_directory(directory)
         key = sha256(repo.encode()).hexdigest()
         with open(directory / f"{key}.lock", "a") as lock:
             try:
@@ -419,7 +458,11 @@ class ReleaseCheckout:
     @staticmethod
     def remote_ref(ref):
         output = _read_push_destination("ls-remote", "--refs", ref=ref)
-        return output.split("\t", 1)[0] if output else None
+        for line in output.splitlines():
+            object_id, name = line.split("\t", 1)
+            if name == ref:
+                return object_id
+        return None
 
     def create_branch(self, step, branch):
         def destination():
@@ -509,25 +552,50 @@ class ReleaseCheckout:
         if git("diff", "--cached", "--quiet", check=False).returncode:
             raise RuntimeError("Unexpected staged changes in the release checkout.")
 
-    def _plan_edits(self, edit_files):
-        self.require_position()
+    def _plan_edits(self, edit_files, correction=None):
+        self.require_position(clean=correction is None)
+        self.require_unstaged()
+        if correction is not None:
+            changes = set(
+                filter(
+                    None,
+                    _output("diff", "--name-only", "-z", "--no-renames", "HEAD").split(
+                        "\0"
+                    ),
+                )
+            )
+            if changes - {correction}:
+                raise RuntimeError(
+                    "Unexpected tracked changes in the release checkout."
+                )
+            original = _file(self.tracked_file(correction))
         # Run existing generators (including Docker's Make target) in a
         # disposable checkout. A failed generator cannot leave real edits.
         root = Path.cwd()
         with TemporaryDirectory(prefix="openwisp-release-") as scratch:
             scratch = Path(scratch).resolve()
-            git("clone", "--quiet", "--shared", "--no-checkout", str(root), scratch)
-            git("checkout", "--detach", self.expected[1], cwd=scratch)
-            with _in_directory(scratch):
-                result = edit_files()
-                names = _output(
-                    "diff", "--name-only", "--no-renames", "-z", "HEAD"
-                ).split("\0")
-            self.require_position()
-            edits = {
-                name: _edit(_file(root / name), _file(scratch / name))
-                for name in filter(None, names)
-            }
+            with _scratch_git_environment():
+                git("clone", "--quiet", "--shared", "--no-checkout", str(root), scratch)
+                git("checkout", "--detach", self.expected[1], cwd=scratch)
+                with _in_directory(scratch):
+                    if correction is not None:
+                        _replace_file(Path.cwd() / correction, *original)
+                    result = edit_files()
+                    names = _output(
+                        "diff", "--name-only", "--no-renames", "-z", "HEAD"
+                    ).split("\0")
+            self.require_position(clean=correction is None)
+            edits = {}
+            for name in filter(None, names):
+                before = _file(root / name)
+                committed = git("show", f"HEAD:{name}", text=False).stdout
+                if name != correction and before[0] != committed:
+                    raise RuntimeError(
+                        f"{name} changed before release edits were planned."
+                    )
+                if name == correction and before != original:
+                    raise RuntimeError(f"{name} changed while planning release edits.")
+                edits[name] = _edit(before, _file(scratch / name))
             return [edits, result]
 
     def _apply(self, edits):
@@ -545,10 +613,12 @@ class ReleaseCheckout:
         for path, content, mode in pending:
             _replace_file(path, content, mode)
 
-    def edit(self, step, edit_files):
+    def edit(self, step, edit_files, *, correction=None):
         def perform():
             self.require_position(clean=False)
-            edits, result = self.recovery.plan(lambda: self._plan_edits(edit_files))
+            edits, result = self.recovery.plan(
+                lambda: self._plan_edits(edit_files, correction=correction)
+            )
             changes = set(
                 filter(
                     None,
@@ -675,7 +745,8 @@ class ReleaseCheckout:
                 return commit
 
             target = self.recovery.plan(prepare)
-            if not self.local_ref(ref):
+            reused = self.local_ref(ref) is not None
+            if not reused:
                 git("tag", "-s", tag, target, "-m", title)
             header, _, message = _output("cat-file", "tag", ref).partition("\n\n")
             note, _, signature = message.partition("\n-----BEGIN ")
@@ -688,6 +759,11 @@ class ReleaseCheckout:
             ):
                 raise RuntimeError(
                     f"Tag '{tag}' does not match the planned signed tag."
+                )
+            if reused and git("verify-tag", ref, check=False).returncode:
+                raise RuntimeError(
+                    f"Could not verify the signature of reused tag '{tag}'. "
+                    "Configure Git to trust the signing key before resuming."
                 )
             return self.local_ref(ref)
 
