@@ -281,8 +281,13 @@ class Recovery:
         if not self.confirm_resume or not pending or pending["step"] not in steps:
             return
         branch_step, label = steps[pending["step"]]
-        # A partially applied edit must be reconciled, not silently abandoned.
-        if "intent" in pending or (
+        moves = {
+            "Update the alpha bump base",
+            "Check out the changelog port destination",
+            "Update the changelog port destination",
+        }
+        # Only abandon a planned move if the checkout is still at its old position.
+        if ("intent" in pending and pending["step"] not in moves) or (
             branch_step is not None and branch_step not in self.data["steps"]
         ):
             return
@@ -710,7 +715,7 @@ class ReleaseCheckout:
                 git("commit", "-m", title)
                 head = self.position()[1]
             if (
-                _output("show", "-s", "--format=%P%x00%T%x00%B", head)
+                _output("show", "-s", "--format=%P%x00%T%x00%s", head)
                 != f"{parent}\0{tree}\0{title}"
             ):
                 raise RuntimeError(f"Unexpected commit on release branch '{branch}'.")

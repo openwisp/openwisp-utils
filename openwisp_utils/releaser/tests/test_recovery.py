@@ -580,7 +580,8 @@ def test_release_plan_accepts_clean_crlf_version_file(repository):
 
 
 @pytest.mark.parametrize("repository", ["1.2"], indirect=True)
-def test_skip_port_when_destination_update_fails(repository, mocker):
+@pytest.mark.parametrize("planned", [False, True])
+def test_skip_port_when_destination_update_fails(repository, mocker, planned):
     gh, state_dir = repository
     gh.port = True
     sync = recovery.ReleaseCheckout.sync_branch
@@ -589,6 +590,8 @@ def test_skip_port_when_destination_update_fails(repository, mocker):
         if step == "Update the changelog port destination":
 
             def fail():
+                if planned:
+                    checkout.recovery.plan(checkout.position)
                 raise RuntimeError("Destination update failed")
 
             return checkout.recovery.run(step, fail)
@@ -608,3 +611,16 @@ def test_skip_port_when_destination_update_fails(repository, mocker):
     assert git("branch", "--show-current") == "1.2"
     select.assert_called_once()
     assert ("chore/port-changelog-1.2.1", "main") not in gh.prs
+
+
+def test_release_commit_accepts_signoff_hook(repository):
+    hook = Path(".git/hooks/prepare-commit-msg")
+    hook.write_text(
+        '#!/bin/sh\nprintf "\\nSigned-off-by: Release Test '
+        '<release@example.com>\\n" >> "$1"\n'
+    )
+    hook.chmod(0o755)
+    with patch.object(recovery.ReleaseCheckout, "push", side_effect=KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    assert "Signed-off-by:" in git("show", "-s", "--format=%B", "HEAD")
