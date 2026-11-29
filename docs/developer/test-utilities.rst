@@ -509,3 +509,11 @@ because they require different settings. Call it before Django setup, then
 pass its returned labels to ``validate_test_labels`` before running the
 tests. The caller remains responsible for configuring Django and handling
 ``InvalidTestArgument``.
+
+For a test module that must run under pytest, call
+``prepare_focused_pytest_tests(labels, flags, modules)`` with a mapping of
+approved module names to their test file paths. It returns pytest
+arguments, or ``None`` when the labels belong to Django. It rejects mixed
+runner selections and prepares ``sys.argv`` so test settings can detect
+test mode. Call ``pytest.main`` with the returned arguments; initialize
+Django and use ``validate_test_labels`` only for the Django selections.

@@ -215,3 +215,34 @@ def prepare_focused_django_tests(
         os.environ.pop("SAMPLE_APP", None)
     sys.argv[1:] = ["test", *(label.group(0) for label in labels), *flags]
     return labels
+
+
+def prepare_focused_pytest_tests(labels, flags, modules):
+    """Translate approved pytest labels while retaining Django test settings.
+
+    The caller supplies the module-to-file mapping and must prepare
+    Django's settings before calling pytest. Do not mix Django and pytest
+    selections.
+    """
+    selected = [label for label in labels if label.group("module") in modules]
+    if not selected:
+        return None
+    if len(selected) != len(labels):
+        raise InvalidTestArgument("Run pytest and Django tests separately")
+    if any(
+        label.group("class") and not label.group("class").startswith("Test")
+        for label in labels
+    ):
+        raise InvalidTestArgument("Unsupported test argument")
+    if any(flag not in ("--failfast", "--noinput") for flag in flags):
+        raise InvalidTestArgument("Unsupported test argument")
+    nodes = []
+    for label in labels:
+        module = label.group("module")
+        suffix = label.group(0).removeprefix(module).replace(".", "::")
+        nodes.append(modules[module] + suffix)
+    if "--failfast" in flags:
+        nodes.append("-x")
+    # Several test settings modules detect test mode through sys.argv.
+    sys.argv[1:] = ["test"]
+    return nodes
