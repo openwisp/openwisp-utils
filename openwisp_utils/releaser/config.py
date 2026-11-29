@@ -6,6 +6,8 @@ import subprocess
 
 from setuptools import find_packages
 
+from .constants import MARKDOWN_HEADING
+
 
 def get_package_name_from_setup():
     """Parses setup.py to find the package name without raising an error."""
@@ -43,10 +45,10 @@ def detect_changelog_style(changelog_path):
         return True
     with open(changelog_path, "r", encoding="utf-8") as f:
         content = f.read()
-    # Markdown release headings start with '## ', unlike RST headings.
-    if re.search(r"^(?:##[ \t]+)?Version\s+\d+\.\d+\.\d+", content, re.MULTILINE):
+    heading = MARKDOWN_HEADING if changelog_path.endswith(".md") else ""
+    if re.search(rf"^{heading}Version[ \t]+\d+\.\d+\.\d+", content, re.MULTILINE):
         return True
-    if re.search(r"^(?:##[ \t]+)?\d+\.\d+\.\d+", content, re.MULTILINE):
+    if re.search(rf"^{heading}\d+\.\d+\.\d+", content, re.MULTILINE):
         return False
     # Default to True if no version entries are found yet
     return True

@@ -16,6 +16,7 @@ from openwisp_utils.releaser.changelog import (
     run_git_cliff,
     start_unreleased_section,
 )
+from openwisp_utils.releaser.config import detect_changelog_style
 from openwisp_utils.releaser.release import main as run_release
 from openwisp_utils.releaser.release import update_changelog_file
 from openwisp_utils.releaser.utils import _call_docstrfmt
@@ -1037,3 +1038,20 @@ def test_release_preserves_rst_sibling_sections(project_dir, target):
     assert (
         get_release_block_from_file({"changelog_path": path.name}, "1.4.0") == release
     )
+
+
+@pytest.mark.parametrize("prefix", ["", "Version "])
+def test_indented_markdown_release_excludes_history(project_dir, prefix):
+    path = project_dir / "CHANGES.md"
+    path.write_text(
+        "# Changes\n\n## [unreleased]\n\n- Pending.\n\n"
+        f"   ## {prefix}1.3.0\n\n- Historical note.\n"
+    )
+    uses_prefix = detect_changelog_style(str(path))
+    assert uses_prefix == bool(prefix)
+    update_changelog_file(str(path), f"## {prefix}1.4.0\n\n- New.")
+    notes = get_release_block_from_file(
+        {"changelog_path": str(path), "changelog_uses_version_prefix": uses_prefix},
+        "1.4.0",
+    )
+    assert notes == f"## {prefix}1.4.0\n\n- New."

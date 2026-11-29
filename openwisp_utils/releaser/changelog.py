@@ -8,7 +8,7 @@ import tempfile
 
 import questionary
 
-from .constants import ISSUE_REFERENCE_KEYWORDS
+from .constants import ISSUE_REFERENCE_KEYWORDS, MARKDOWN_HEADING
 from .utils import _call_docstrfmt
 
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
@@ -335,17 +335,21 @@ def get_release_block_from_file(config, version):
 
     release_lines = []
     in_release_block = False
-    start_pattern = f"## {prefix}{version}"
-    next_version_regex = re.compile(rf"^## {re.escape(prefix)}\d+\.\d+\.\d+")
+    start_pattern = re.compile(
+        rf"^{MARKDOWN_HEADING}{re.escape(prefix + version)}(?=[ \t\n]|$)"
+    )
+    # An older entry may use a different prefix from the current release.
+    next_version_regex = re.compile(
+        rf"^{MARKDOWN_HEADING}(?:Version[ \t]+)?\d+\.\d+\.\d+"
+    )
 
     for line in lines:
-        stripped_line = line.strip()
-        if stripped_line.startswith(start_pattern):
+        if not in_release_block and start_pattern.match(line):
             in_release_block = True
             release_lines.append(line)
             continue
         # Stop if we are in a block and find the next version header
-        if in_release_block and next_version_regex.match(stripped_line):
+        if in_release_block and next_version_regex.match(line):
             break
         if in_release_block:
             release_lines.append(line)
@@ -390,7 +394,6 @@ def update_changelog_file(
 
     # Markdown may escape the brackets to prevent a reference link.
     markdown_marker = r"\\?\[Unreleased\\?\]"
-    markdown_heading = r" {0,3}##[ \t]+"
     version_heading = r"(?:Version[ \t]+)?\d+\.\d+\.\d+[^\n]*"
     rst_unreleased_title = r"(?:(?:Version[ \t]+)?\S+[ \t]+)?\[Unreleased\][ \t]*"
     rst_release_heading = rf"{version_heading}\n-{{2,}}[ \t]*$"
@@ -406,8 +409,8 @@ def update_changelog_file(
                 "of the changelog title. Update the changelog manually."
             )
     unreleased_block_regex_str = (
-        rf"^{markdown_heading}(?:(?:Version[ \t]+)?\S+[ \t]+)?"
-        rf"{markdown_marker}(?:.|\n)*?(?=\n{markdown_heading}|\Z)"
+        rf"^{MARKDOWN_HEADING}(?:(?:Version[ \t]+)?\S+[ \t]+)?"
+        rf"{markdown_marker}(?:.|\n)*?(?=\n{MARKDOWN_HEADING}|\Z)"
         if is_md
         else rf"^{rst_unreleased_title}\n-{{2,}}[ \t]*$(?s:.*?){RST_SECTION_END}"
     )
@@ -422,7 +425,7 @@ def update_changelog_file(
         )
 
     release_heading = (
-        rf"{markdown_heading}{version_heading}" if is_md else rst_release_heading
+        rf"{MARKDOWN_HEADING}{version_heading}" if is_md else rst_release_heading
     )
     first_release = re.search(
         rf"^{release_heading}", content, re.MULTILINE | re.IGNORECASE
@@ -453,7 +456,7 @@ def update_changelog_file(
         # For a bugfix port, insert the new block before the first lower release version.
         version_header_regex = re.compile(
             (
-                rf"^{markdown_heading}(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
+                rf"^{MARKDOWN_HEADING}(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
                 if is_md
                 else r"^(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
             ),
