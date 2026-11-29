@@ -13,6 +13,9 @@ from .utils import _call_docstrfmt
 
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
+# After docstrfmt, '-' starts a sibling release-level section and '=' starts
+# a parent-level section. Leave any explicit targets attached to that heading.
+RST_SECTION_END = r"(?=\n\n(?:\.\. _[^\n]+:[ \t]*\n\n)*\S[^\n]*\n(?:-{2,}|={2,})$|\Z)"
 
 
 def _get_changelog_line_content(line):
@@ -317,23 +320,23 @@ def format_rst_block(content):
 def get_release_block_from_file(config, version):
     """Reads the entire changelog file and extracts the block for a specific version."""
     changelog_path = config["changelog_path"]
+    is_md = changelog_path.endswith(".md")
+    prefix = "Version " if config.get("changelog_uses_version_prefix", True) else ""
     with open(changelog_path, "r", encoding="utf-8") as f:
+        if not is_md:
+            match = re.search(
+                rf"^{re.escape(prefix + version)}(?=[ \t\n])[^\n]*\n-{{2,}}$"
+                rf"(?s:.*?){RST_SECTION_END}",
+                f.read(),
+                re.MULTILINE,
+            )
+            return match[0].strip() if match else None
         lines = f.readlines()
 
     release_lines = []
     in_release_block = False
-    is_md = changelog_path.endswith(".md")
-    # Adaptively add the 'Version ' prefix based on detected style
-    prefix = "Version " if config.get("changelog_uses_version_prefix", True) else ""
-
-    start_pattern = f"## {prefix}{version}" if is_md else f"{prefix}{version}"
-    # This regex is used to find the next version header to know when to stop parsing
-    next_version_regex_str = (
-        rf"^## {re.escape(prefix)}\d+\.\d+\.\d+"
-        if is_md
-        else rf"^{re.escape(prefix)}\d+\.\d+\.\d+"
-    )
-    next_version_regex = re.compile(next_version_regex_str)
+    start_pattern = f"## {prefix}{version}"
+    next_version_regex = re.compile(rf"^## {re.escape(prefix)}\d+\.\d+\.\d+")
 
     for line in lines:
         stripped_line = line.strip()
@@ -387,6 +390,7 @@ def update_changelog_file(
 
     # Markdown may escape the brackets to prevent a reference link.
     markdown_marker = r"\\?\[Unreleased\\?\]"
+    markdown_heading = r" {0,3}##[ \t]+"
     version_heading = r"(?:Version[ \t]+)?\d+\.\d+\.\d+[^\n]*"
     rst_unreleased_title = r"(?:(?:Version[ \t]+)?\S+[ \t]+)?\[Unreleased\][ \t]*"
     rst_release_heading = rf"{version_heading}\n-{{2,}}[ \t]*$"
@@ -402,10 +406,10 @@ def update_changelog_file(
                 "of the changelog title. Update the changelog manually."
             )
     unreleased_block_regex_str = (
-        rf"^(##[ \t]+(?:(?:Version[ \t]+)?\S+[ \t]+)?{markdown_marker}(?:.|\n)*?)(?=\n##\s+|\Z)"
+        rf"^{markdown_heading}(?:(?:Version[ \t]+)?\S+[ \t]+)?"
+        rf"{markdown_marker}(?:.|\n)*?(?=\n{markdown_heading}|\Z)"
         if is_md
-        else rf"^{rst_unreleased_title}\n-{{2,}}[ \t]*$"
-        rf"(?:.|\n)*?(?=\n{rst_release_heading}|\Z)"
+        else rf"^{rst_unreleased_title}\n-{{2,}}[ \t]*$(?s:.*?){RST_SECTION_END}"
     )
     unreleased_block_regex = re.compile(
         unreleased_block_regex_str, re.IGNORECASE | re.MULTILINE
@@ -417,7 +421,9 @@ def update_changelog_file(
             f"{changelog_path} already has an unreleased section. Review it before bumping to alpha."
         )
 
-    release_heading = rf"##[ \t]+{version_heading}" if is_md else rst_release_heading
+    release_heading = (
+        rf"{markdown_heading}{version_heading}" if is_md else rst_release_heading
+    )
     first_release = re.search(
         rf"^{release_heading}", content, re.MULTILINE | re.IGNORECASE
     )
@@ -447,7 +453,7 @@ def update_changelog_file(
         # For a bugfix port, insert the new block before the first lower release version.
         version_header_regex = re.compile(
             (
-                r"^##\s+(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
+                rf"^{markdown_heading}(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
                 if is_md
                 else r"^(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
             ),
@@ -476,7 +482,7 @@ def update_changelog_file(
             + "\n\n"
             + new_block.strip()
             + "\n\n"
-            + content[insertion_point:].lstrip()
+            + content[insertion_point:].lstrip("\n")
         )
     else:
         # For a feature release, REPLACE the entire [Unreleased] block.

@@ -527,13 +527,10 @@ Bugfixes
 
 def test_update_changelog_bugfix_port_flow(tmp_path):
     """Test that a ported bugfix release inserts content correctly."""
-
     path = tmp_path / "CHANGES.rst"
     path.write_text(SAMPLE_CHANGELOG)
     update_changelog_file(str(path), NEW_RELEASE_BLOCK, is_port=True)
-
     written_content = path.read_text()
-
     assert NEW_RELEASE_BLOCK in written_content
     assert "Version 1.2.0 [Unreleased]" in written_content
     # New block should be after [Unreleased] and before the previous version
@@ -618,13 +615,10 @@ Bugfixes
 def test_update_changelog_feature_flow(tmp_path):
     """Test that a feature release REPLACES the unreleased block."""
     feature_release_block = NEW_RELEASE_BLOCK.replace("1.1.3", "1.2.0")
-
     path = tmp_path / "CHANGES.rst"
     path.write_text(SAMPLE_CHANGELOG)
     update_changelog_file(str(path), feature_release_block, is_port=False)
-
     written_content = path.read_text()
-
     assert "Version 1.2.0" in written_content
     assert "Version 1.2.0 [Unreleased]" not in written_content
     assert "Version 1.1.2 [2025-06-18]" in written_content
@@ -775,17 +769,19 @@ def test_update_changelog_file_not_found():
 
 @pytest.mark.parametrize("heading", ["Version 1.4.0 ", ""])
 @pytest.mark.parametrize("marker", ["[unreleased]", r"\[unreleased\]"])
+@pytest.mark.parametrize("indent", ["", "   "])
 def test_start_unreleased_section_preserves_existing_notes(
-    project_dir, heading, marker
+    project_dir, heading, marker, indent
 ):
     changelog = project_dir / "CHANGES.md"
-    existing = f"# Changelog\n\n## {heading}{marker}\n\n- An unreleased fix.\n"
+    existing = (
+        f"# Changelog\n\n{indent}## {heading}{marker}\n\n- An unreleased fix.\n\n"
+        "## Version 1.3.0\n\n- Old.\n"
+    )
     changelog.write_text(existing)
     config = {"changelog_path": changelog.name, "changelog_format": "md"}
-
     with pytest.raises(RuntimeError, match="already has an unreleased section"):
         start_unreleased_section(config, "1.5.0")
-
     assert changelog.read_text() == existing
 
 
@@ -821,10 +817,8 @@ def test_alpha_cycle_preserves_intro_and_release_history(
     history = f"{released}\n\n- Historic entry.\n"
     path.write_text(f"{introduction}\n\n{history}")
     config = {"changelog_path": path.name, "changelog_format": ext}
-
     start_unreleased_section(config, "1.4.0")
     update_changelog_file(path.name, f"{next_release}\n\n- New entry.")
-
     assert (
         path.read_text()
         == f"{introduction}\n\n{next_release}\n\n- New entry.\n\n{history}"
@@ -1002,10 +996,8 @@ def test_release_rejects_nested_rst_history_without_writing(project_dir, body):
     path = project_dir / "CHANGES.rst"
     original = f"Changelog\n=========\n\n{body}\n\n- Keep the old notes.\n"
     path.write_text(original)
-
     with pytest.raises(RuntimeError, match="must be direct subsections"):
         update_changelog_file(path.name, NEW_RELEASE_BLOCK)
-
     assert path.read_text() == original
 
 
@@ -1015,8 +1007,33 @@ def test_release_rejects_empty_formatter_output_without_writing(formatter, proje
     original = ".. _changes:\n\nChangelog\n=========\n\nVersion 1.3.0\n-------------\n\n- Old.\n"
     path.write_text(original)
     formatter.return_value.stdout = ""
-
     with pytest.raises(RuntimeError, match="produced no output"):
         update_changelog_file(path.name, NEW_RELEASE_BLOCK)
-
     assert path.read_text() == original
+
+
+def test_release_preserves_indented_markdown_history(project_dir):
+    path = project_dir / "CHANGES.md"
+    history = "   ## Version 1.3.0\n\n- Old.\n"
+    path.write_text(f"# Changelog\n\n ## [unreleased]\n\n- In progress.\n\n{history}")
+    release = "## Version 1.4.0\n\n- New."
+    update_changelog_file(path.name, release)
+    assert path.read_text() == f"# Changelog\n\n{release}\n\n{history}"
+
+
+@pytest.mark.parametrize("target", ["", ".. _release-policy:\n\n"])
+def test_release_preserves_rst_sibling_sections(project_dir, target):
+    path = project_dir / "CHANGES.rst"
+    title = "Changelog\n=========\n\n"
+    policy = f"{target}Release policy\n--------------\n\n- Policy text.\n\n"
+    history = "Version 1.3.0\n-------------\n\n- Historic entry.\n"
+    path.write_text(
+        f"{title}[unreleased]\n------------\n\n"
+        f"Pending fixes\n~~~~~~~~~~~~~\n\n- Pending.\n\n{policy}{history}"
+    )
+    release = "Version 1.4.0\n-------------\n\n- New entry."
+    update_changelog_file(path.name, release)
+    assert path.read_text() == f"{title}{release}\n\n{policy}{history}"
+    assert (
+        get_release_block_from_file({"changelog_path": path.name}, "1.4.0") == release
+    )

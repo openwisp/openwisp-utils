@@ -409,9 +409,7 @@ def test_bump_npm_version_from_alpha_updates_tracked_lock(project_dir, init_git_
     untracked = project_dir / "npm-shrinkwrap.json"
     untracked.write_text(lock.read_text())
     subprocess.run(["git", "add", "package-lock.json"], check=True, capture_output=True)
-
     assert bump_version(config, "1.4.0") is True
-
     assert json.loads(lock.read_text()) == {
         "version": "1.4.0",
         "packages": {"": {"version": "1.4.0"}},

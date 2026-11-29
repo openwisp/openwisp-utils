@@ -3,9 +3,10 @@ import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
-from openwisp_utils.releaser.release import _push_alpha_to_base, check_prerequisites
+from openwisp_utils.releaser.bump import _push_alpha_to_base, start_next_alpha
+from openwisp_utils.releaser.release import check_prerequisites
 from openwisp_utils.releaser.release import main as run_release
-from openwisp_utils.releaser.release import port_changelog_to_main, start_next_alpha
+from openwisp_utils.releaser.release import port_changelog_to_main
 from openwisp_utils.releaser.utils import SkipSignal
 from openwisp_utils.tests import capture_stdout
 
@@ -594,9 +595,7 @@ def test_feature_flow_prompts_for_alpha_after_publishing(mock_all, mocker):
     calls = MagicMock()
     calls.attach_mock(gh.create_release, "create_release")
     calls.attach_mock(start_next_alpha, "start_next_alpha")
-
     run_release()
-
     start_next_alpha.assert_called_once_with(gh, "main", "1.3.0", "1.4.0")
     assert [entry[0] for entry in calls.mock_calls] == [
         "create_release",
@@ -604,9 +603,9 @@ def test_feature_flow_prompts_for_alpha_after_publishing(mock_all, mocker):
     ]
 
 
-def test_alpha_does_not_fall_back_on_a_non_fast_forward_push(mock_all):
-    mock_all["subprocess"].side_effect = None
-    mock_all["subprocess"].return_value = subprocess.CompletedProcess(
+@patch("openwisp_utils.releaser.bump.subprocess.run")
+def test_alpha_does_not_fall_back_on_a_non_fast_forward_push(mock_run):
+    mock_run.return_value = subprocess.CompletedProcess(
         args=["git", "push"],
         returncode=1,
         stdout="!\tHEAD:refs/heads/master\t[rejected] (fetch first)\n",
