@@ -232,6 +232,49 @@ class Recovery:
         self.data["complete"] = True
         self._save()
 
+    def skip_optional(self, checkout):
+        pending = self.data["pending"]
+        steps = {
+            "Apply alpha bump edits": ("Create the alpha bump branch", "alpha"),
+            "Apply changelog port edits": ("Create the changelog port branch", "port"),
+        }
+        if not self.confirm_resume or not pending or pending["step"] not in steps:
+            return
+        branch_step, label = steps[pending["step"]]
+        # A partially applied edit must be reconciled, not silently abandoned.
+        if "intent" in pending or branch_step not in self.data["steps"]:
+            return
+        self._offer_resume(pending["step"])
+        choice = questionary.select(
+            f"The optional {label} step was interrupted. What would you like to do?",
+            choices=["Resume the optional step", "Skip the optional step"],
+        ).ask()
+        if choice is None:
+            raise KeyboardInterrupt
+        if choice != "Skip the optional step":
+            return
+        checkout.require_position()
+        branch, tip = self.data["steps"][branch_step]
+        if checkout.position() != [branch, tip]:
+            raise RuntimeError(f"Expected optional branch '{branch}' at {tip}.")
+        if checkout.local_ref(f"refs/heads/{self.data['base']}") is None:
+            raise RuntimeError(f"Release base '{self.data['base']}' is missing.")
+        self.data["pending"] = {"step": "Return to the release base after skipping"}
+        self.data["skipped_optional"] = label
+        self._save()
+
+    def finish_skipped_optional(self, checkout):
+        if not self.data.get("skipped_optional"):
+            return False
+        checkout.checkout(
+            "Return to the release base after skipping", self.data["base"]
+        )
+        print(
+            f"Skipped the optional {self.data['skipped_optional']} step. "
+            "Complete it manually if needed."
+        )
+        return True
+
     @staticmethod
     @contextmanager
     def lock(directory, repo):

@@ -372,3 +372,68 @@ def test_formatter_failure_in_plan_does_not_prompt_to_edit_real_file(
         )
     select.assert_not_called()
     assert path.read_bytes() == before
+
+
+def test_skip_optional_alpha_after_plan_failure(capsys, repository, mocker):
+    gh, state_dir = repository
+    gh.alpha = True
+    formatter = mocker.patch(
+        "openwisp_utils.releaser.bump.start_unreleased_section",
+        side_effect=RuntimeError("Cannot plan alpha edits"),
+    )
+    with pytest.raises(RuntimeError, match="Cannot plan alpha edits"):
+        release.main()
+    formatter.assert_called_once()
+    mocker.patch.object(
+        release.questionary,
+        "select",
+        return_value=mocker.Mock(ask=lambda: "Skip the optional step"),
+    )
+    release.main()
+    state = json.loads(next(state_dir.rglob("state.json")).read_text())
+    assert state["complete"]
+    assert git("branch", "--show-current") == "main"
+    assert len(gh.releases) == 1
+    assert "Next step: Apply alpha bump edits" in capsys.readouterr().out
+
+
+def test_alpha_push_does_not_restore_deleted_base(repository, mocker):
+    from openwisp_utils.releaser import bump
+
+    gh, _ = repository
+    push = bump._push_alpha_to_base
+
+    def remove_base(base, expected):
+        git("push", "origin", "--delete", base)
+        return push(base, expected)
+
+    mocker.patch.object(bump, "_push_alpha_to_base", side_effect=remove_base)
+    with pytest.raises(subprocess.CalledProcessError):
+        bump.start_next_alpha(gh, "main", "1.2.0", "1.3.0")
+    assert not git("ls-remote", "--refs", "origin", "refs/heads/main")
+
+
+@pytest.mark.parametrize("repository", ["1.2"], indirect=True)
+def test_skip_changelog_port_after_plan_failure(repository, mocker):
+    gh, state_dir = repository
+    gh.port = True
+    update = release.update_changelog_file
+
+    def fail_port(*args, **kwargs):
+        if kwargs.get("is_port"):
+            raise RuntimeError("Cannot plan port edits")
+        return update(*args, **kwargs)
+
+    mocker.patch.object(release, "update_changelog_file", side_effect=fail_port)
+    with pytest.raises(RuntimeError, match="Cannot plan port edits"):
+        release.main()
+    mocker.patch.object(
+        release.questionary,
+        "select",
+        return_value=mocker.Mock(ask=lambda: "Skip the optional step"),
+    )
+    release.main()
+    state = json.loads(next(state_dir.rglob("state.json")).read_text())
+    assert state["complete"]
+    assert git("branch", "--show-current") == "1.2"
+    assert list(gh.releases) == ["1.2.1"]

@@ -624,7 +624,7 @@ def test_alpha_does_not_fall_back_on_a_non_fast_forward_push(mock_run):
         stderr="error: failed to push some refs",
     )
     with pytest.raises(subprocess.CalledProcessError):
-        _push_alpha_to_base("master")
+        _push_alpha_to_base("master", "base-tip")
 
 
 def test_release_stops_when_reviewed_rst_notes_cannot_be_read(mock_all):

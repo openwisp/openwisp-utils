@@ -182,6 +182,8 @@ def main():
         original_branch = get_current_branch()
         state = Recovery.find(directory, repo, original_branch)
         if state.release:
+            checkout = ReleaseCheckout(state)
+            state.skip_optional(checkout)
             state.offer_pending_step()
             _, gh = check_prerequisites(state.release.config)
         else:
@@ -426,6 +428,9 @@ def _continue_release(state, gh):
 
     url = state.run("Publish the GitHub release", publish)
     print(f"📦 Release published on GitHub: {url}")
+
+    if state.finish_skipped_optional(checkout):
+        return
 
     def confirm_on_base(message, **kwargs):
         checkout.require_position()

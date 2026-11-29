@@ -55,7 +55,7 @@ def start_next_alpha(gh, base, released_version, next_version, *, checkout=None)
             raise RuntimeError(
                 f"Origin '{base}' changed before pushing the alpha bump."
             )
-        return _push_alpha_to_base(base)
+        return _push_alpha_to_base(base, base_tip)
 
     pushed_directly = state.run("Push the alpha bump to the base branch", push_directly)
     if not pushed_directly:
@@ -76,7 +76,7 @@ def start_next_alpha(gh, base, released_version, next_version, *, checkout=None)
         )
 
 
-def _push_alpha_to_base(base):
+def _push_alpha_to_base(base, expected):
     """Return False only if the remote rejects the update to the base branch."""
     destination = f"refs/heads/{base}"
     push = subprocess.run(
@@ -85,6 +85,7 @@ def _push_alpha_to_base(base):
             "push",
             "--porcelain",
             "--no-follow-tags",
+            f"--force-with-lease={destination}:{expected}",
             "origin",
             f"HEAD:{destination}",
         ],

@@ -153,3 +153,8 @@ If the checkout or release files have changed unexpectedly, the releaser
 reports the conflict before proceeding. Restore the expected branch or
 files and run the command again. If you were interrupted during the review
 prompt, resume there to finish editing the notes.
+
+If planning the optional changelog port or alpha bump fails before any
+planned edits are applied, rerun the command and choose whether to retry
+or skip that optional step. After skipping, complete it manually if
+needed.
