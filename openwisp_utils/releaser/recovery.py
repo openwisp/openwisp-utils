@@ -585,6 +585,21 @@ class ReleaseCheckout:
             scratch = Path(scratch).resolve()
             with _scratch_git_environment():
                 git("clone", "--quiet", "--shared", "--no-checkout", str(root), scratch)
+                # Local filters are not copied by clone, but define the usable
+                # working-tree form of files in the original checkout.
+                filters = git(
+                    "config",
+                    "--local",
+                    "--null",
+                    "--get-regexp",
+                    r"^filter\.",
+                    check=False,
+                )
+                if filters.returncode not in (0, 1):
+                    filters.check_returncode()
+                for entry in filter(None, filters.stdout.split("\0")):
+                    key, value = entry.split("\n", 1)
+                    git("config", "--add", key, value, cwd=scratch)
                 git("checkout", "--detach", self.expected[1], cwd=scratch)
                 with _in_directory(scratch):
                     if correction is not None:
@@ -596,6 +611,12 @@ class ReleaseCheckout:
             self.require_position(clean=correction is None)
             edits = {}
             for name in filter(None, names):
+                flags = _output("ls-files", "-v", "--", name)
+                if flags and (flags[0].islower() or flags[0] == "S"):
+                    raise RuntimeError(
+                        f"{name} has assume-unchanged or skip-worktree set; "
+                        "clear the flag before resuming."
+                    )
                 before = _file(root / name)
                 committed = _output("rev-parse", f"HEAD:{name}")
                 # Git applies clean filters and line-ending conversion before
@@ -621,7 +642,8 @@ class ReleaseCheckout:
             if current != edit["before"]:
                 raise RuntimeError(f"{name} conflicts with the recorded release edits.")
             pending.append((path, after, edit["mode"]))
-        # Validate the entire batch before touching any file.
+        # Concurrent edits after validation may be overwritten; preventing that
+        # rare case would complicate the release workflow.
         for path, content, mode in pending:
             _replace_file(path, content, mode)
 

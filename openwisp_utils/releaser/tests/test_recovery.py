@@ -624,3 +624,28 @@ def test_release_commit_accepts_signoff_hook(repository):
         with pytest.raises(KeyboardInterrupt):
             release.main()
     assert "Signed-off-by:" in git("show", "-s", "--format=%B", "HEAD")
+
+
+def test_release_with_required_git_filter(repository):
+    git("config", "filter.release-test.clean", "base64")
+    git("config", "filter.release-test.smudge", "base64 -d")
+    git("config", "filter.release-test.required", "true")
+    Path(".gitattributes").write_text("package.json filter=release-test\n")
+    git("add", ".gitattributes")
+    git("add", "--renormalize", "package.json")
+    git("commit", "-m", "Use local filter")
+    git("push", "origin", "main")
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+
+
+def test_release_clean_assume_unchanged_version(repository):
+    git("update-index", "--assume-unchanged", "package.json")
+    with pytest.raises(RuntimeError, match="assume-unchanged"):
+        release.main()
+    git("update-index", "--no-assume-unchanged", "package.json")
+    release.main()
+    assert json.loads(git("show", "HEAD:package.json"))["version"] == "1.3.0"

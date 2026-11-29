@@ -152,7 +152,9 @@ credentials are not stored.
 If the checkout or release files have changed unexpectedly, the releaser
 reports the conflict before proceeding. Restore the expected branch or
 files and run the command again. If you were interrupted during the review
-prompt, resume there to finish editing the notes.
+prompt, resume there to finish editing the notes. Do not independently
+edit release files while the releaser is processing them, because
+concurrent changes may be overwritten.
 
 If planning the initial release edits fails before a plan is recorded, you
 can correct the changelog in the release branch and rerun the command.
