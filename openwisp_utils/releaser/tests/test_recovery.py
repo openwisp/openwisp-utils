@@ -708,3 +708,21 @@ def test_release_with_info_attributes_filter(repository):
     ):
         with pytest.raises(KeyboardInterrupt):
             release.main()
+
+
+def test_release_with_core_attributes_file(repository, tmp_path):
+    git("config", "filter.release-test.clean", "base64")
+    git("config", "filter.release-test.smudge", "base64 -d")
+    git("config", "filter.release-test.required", "true")
+    attributes = tmp_path / "attributes"
+    attributes.write_text("package.json filter=release-test\n")
+    git("config", "core.attributesFile", str(attributes))
+    git("add", "--renormalize", "package.json")
+    git("commit", "-m", "Use attributes file")
+    git("push", "origin", "main")
+    assert not git("show", "HEAD:package.json").startswith("{")
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()

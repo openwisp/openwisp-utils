@@ -598,6 +598,14 @@ class ReleaseCheckout:
                 for entry in filter(None, filters.stdout.split("\0")):
                     key, value = entry.split("\n", 1)
                     git("config", "--add", key, value, cwd=scratch)
+                attributes_file = git(
+                    "config", "--path", "--get", "core.attributesFile", check=False
+                )
+                if attributes_file.returncode not in (0, 1):
+                    attributes_file.check_returncode()
+                if attributes_file.returncode == 0:
+                    path = Path(attributes_file.stdout.rstrip("\n")).resolve()
+                    git("config", "core.attributesFile", str(path), cwd=scratch)
                 # Clone omits repository-local attributes, which take priority
                 # over tracked attributes when selecting content filters.
                 attributes = Path(_output("rev-parse", "--git-path", "info/attributes"))
