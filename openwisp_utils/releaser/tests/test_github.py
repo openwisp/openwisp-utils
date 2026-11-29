@@ -111,3 +111,68 @@ def test_check_pr_creation_permission_network_error(mock_utils_request, github_c
     assert has_perm is False
     assert "A network error occurred" in reason
     assert "Network Error" in reason
+
+
+@pytest.mark.parametrize("resource", ["pull", "release"])
+def test_retry_finds_github_operation_after_timeout(
+    github_client, resource, mocker, capsys
+):
+    if resource == "pull":
+        url = "https://github.com/owner/repo/pull/1"
+        existing = [
+            {
+                "html_url": url,
+                "head": {"repo": {"full_name": "Owner/Repo"}, "sha": "commit"},
+                "state": "closed",
+                "merged_at": "2025-08-11T00:00:00Z",
+            }
+        ]
+    else:
+        url = "https://github.com/owner/repo/releases/tag/1.3.0"
+        existing = {
+            "html_url": url,
+            "tag_name": "1.3.0",
+            "name": "Release",
+            "body": "Reviewed notes.",
+            "draft": False,
+            "prerelease": False,
+        }
+    request = mocker.patch(
+        "openwisp_utils.releaser.utils.requests.request",
+        side_effect=[
+            requests.Timeout("Request timed out"),
+            mock_response(json_data=existing),
+        ],
+    )
+    mocker.patch("openwisp_utils.releaser.utils.time.sleep")
+    select = mocker.patch("openwisp_utils.releaser.utils.questionary.select")
+    select.return_value.ask.return_value = "Retry"
+    if resource == "pull":
+        assert (
+            github_client.create_pr("release/1.3.0", "main", "Release", commit="commit")
+            == url
+        )
+        assert request.call_args.kwargs["params"] == {
+            "head": "owner:release/1.3.0",
+            "base": "main",
+            "state": "all",
+        }
+    else:
+        assert (
+            github_client.create_release(
+                "1.3.0", "Release", "Reviewed notes.", reconcile=True
+            )
+            == url
+        )
+        assert request.call_args.kwargs["url"].endswith("/releases/tags/1.3.0")
+    assert [call.kwargs["method"] for call in request.call_args_list] == ["post", "get"]
+    assert "Request timed out" in capsys.readouterr().err
+
+
+def test_find_release_allows_missing_release(github_client, mocker):
+    request = mocker.patch(
+        "openwisp_utils.releaser.utils.requests.request",
+        return_value=mock_response(404),
+    )
+    assert github_client.find_release("1.3.0", "Release", "Reviewed notes.") is None
+    request.assert_called_once()

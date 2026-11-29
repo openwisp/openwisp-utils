@@ -3,102 +3,77 @@
 import os
 import re
 import subprocess
-from pathlib import Path
 
 from .changelog import start_unreleased_section
 from .config import load_config
-from .utils import SkipSignal, format_file_with_docstrfmt
+from .recovery import Recovery, ReleaseCheckout
+from .utils import format_file_with_docstrfmt
 from .version import bump_version_files, get_current_version, supports_alpha
 
 
-def start_next_alpha(gh, base, released_version, next_version):
+def start_next_alpha(gh, base, released_version, next_version, *, checkout=None):
     """Start the next cycle on the checked-out release base, using a PR if required."""
-    component = r"(?:0|[1-9][0-9]*)"
-    if not re.fullmatch(rf"{component}\.{component}\.{component}", next_version) or (
-        tuple(map(int, next_version.split(".")))
-        <= tuple(map(int, released_version.split(".")))
-    ):
-        raise RuntimeError(
-            f"The alpha version must be an X.Y.Z version greater than {released_version}."
-        )
+    validate_alpha_version(released_version, next_version)
 
-    def git(*args):
-        return subprocess.run(
-            ["git", *args], check=True, capture_output=True, text=True
-        ).stdout.strip()
-
-    if git("status", "--porcelain", "--untracked-files=no"):
-        raise RuntimeError(
-            "Commit or stash tracked changes before starting the next alpha cycle."
-        )
-    git("pull", "--ff-only", "origin", base)
-    # A successful pull can leave local-only commits on the branch. Refuse to
-    # include them in the alpha push or PR.
-    head, remote_tip = git("rev-parse", "HEAD", "FETCH_HEAD").splitlines()
-    if head != remote_tip:
-        raise RuntimeError(
-            f"Local '{base}' must match 'origin/{base}' before starting the next alpha cycle."
-        )
-    checkout = Path(git("rev-parse", "--show-toplevel")).resolve()
-
-    def open_tracked_file(name, *args, **kwargs):
-        # Check paths before reading from the just-pulled tree, not just before writes.
-        path = Path.cwd() / name
-        if (
-            not path.is_relative_to(checkout)
-            or path.resolve() != path
-            or not path.is_file()
-        ):
-            raise RuntimeError(f"{name} must be a regular file inside the checkout.")
-        try:
-            git("--literal-pathspecs", "ls-files", "--error-unmatch", "--", name)
-        except subprocess.CalledProcessError as e:
-            raise RuntimeError(f"{name} must be tracked by Git.") from e
-        return open(name, *args, **kwargs)
-
-    config = load_config(open_file=open_tracked_file)
-    if not supports_alpha(config) or get_current_version(config) != (
-        released_version,
-        "final",
-    ):
-        raise RuntimeError(
-            f"Could not verify the final {released_version} version on '{base}'. "
-            "Review the branch before bumping to alpha."
-        )
-    changelog = config["changelog_path"]
+    checkout = checkout or ReleaseCheckout(Recovery())
+    state = checkout.recovery
+    base_tip = checkout.sync_branch("Update the alpha bump base", base)
     branch = f"chore/bump-version-{next_version}"
     title = f"[bump] Bumped version to {next_version} alpha"
-    git("checkout", "-b", branch)
-    # Keep the topic branch checked out if preparing the commit fails, so the
-    # user can fix the files and recover without edits leaking to the base.
-    start_unreleased_section(config, next_version)
-    version_paths = bump_version_files(config, next_version, alpha=True)
-    if not version_paths:
-        raise RuntimeError("Could not locate the version file for the alpha bump.")
-    if config["changelog_format"] == "rst":
-        format_file_with_docstrfmt(changelog)
-    git("commit", "-m", title, "--", changelog, *version_paths)
-    try:
-        pushed_directly = _push_alpha_to_base(base)
-        if not pushed_directly:
-            print(
-                f"Origin rejected the update to '{base}'. Opening a pull request instead."
+    checkout.create_branch("Create the alpha bump branch", branch)
+
+    def edit():
+        config = load_config(open_file=checkout.tracked_file)
+        if not supports_alpha(config) or get_current_version(config) != (
+            released_version,
+            "final",
+        ):
+            raise RuntimeError(
+                f"Could not verify the final {released_version} version on '{base}'. "
+                "Review the branch before bumping to alpha."
             )
-            ref = f"refs/heads/{branch}"
-            git("push", "--no-follow-tags", "origin", f"{ref}:{ref}")
-            try:
-                print(
-                    f"✅ Alpha bump pull request created: {gh.create_pr(branch, base, title)}"
-                )
-            except SkipSignal:
-                print(
-                    f"Please open the alpha bump pull request manually: {branch} into {base}."
-                )
-    finally:
-        git("checkout", base)
+        start_unreleased_section(config, next_version)
+        version_paths = bump_version_files(config, next_version, alpha=True)
+        if not version_paths:
+            raise RuntimeError("Could not locate the version file for the alpha bump.")
+        if config["changelog_format"] == "rst":
+            format_file_with_docstrfmt(config["changelog_path"])
+
+    _, fingerprint = checkout.edit("Apply alpha bump edits", edit)
+    commit = checkout.commit("Commit the alpha bump", title, fingerprint)
+
+    def push_directly():
+        checkout.require_position()
+        remote = checkout.remote_ref(f"refs/heads/{base}")
+        if remote == commit:
+            return True
+        if remote != base_tip:
+            if remote and checkout.is_ancestor(
+                commit, checkout.fetch_branch(base, from_push_destination=True)
+            ):
+                return True
+            raise RuntimeError(
+                f"Origin '{base}' changed before pushing the alpha bump."
+            )
+        return _push_alpha_to_base(base)
+
+    pushed_directly = state.run("Push the alpha bump to the base branch", push_directly)
+    if not pushed_directly:
+        print(
+            f"Origin rejected the update to '{base}'. Opening a pull request instead."
+        )
+        checkout.push("Push the alpha bump branch", f"refs/heads/{branch}", commit)
+        url = state.run(
+            "Open the alpha bump pull request",
+            lambda: checkout.open_pr(gh, branch, base, title, commit),
+        )
+        print(f"✅ Alpha bump pull request created: {url}")
+    checkout.checkout("Return to the release base after the alpha bump", base, base_tip)
     if pushed_directly:
         print(f"✅ Pushed the alpha bump to '{base}'.")
-        git("merge", "--ff-only", branch)
+        checkout.sync_branch(
+            "Apply the pushed alpha bump to the local base", base, target=commit
+        )
 
 
 def _push_alpha_to_base(base):
@@ -132,3 +107,14 @@ def _push_alpha_to_base(base):
         ):
             return False
     push.check_returncode()
+
+
+def validate_alpha_version(released_version, next_version):
+    component = r"(?:0|[1-9][0-9]*)"
+    if not re.fullmatch(rf"{component}\.{component}\.{component}", next_version) or (
+        tuple(map(int, next_version.split(".")))
+        <= tuple(map(int, released_version.split(".")))
+    ):
+        raise RuntimeError(
+            f"The alpha version must be an X.Y.Z version greater than {released_version}."
+        )

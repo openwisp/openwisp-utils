@@ -1,0 +1,333 @@
+"""Exercise release recovery against real Git repositories and a fake GitHub API."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from openwisp_utils.releaser import recovery, release
+
+
+def git(*args):
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repository(project_dir, monkeypatch, mocker, request):
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("ssh-keygen is required to test signed release tags")
+    base = getattr(request, "param", "main")
+    origin = project_dir / "origin.git"
+    git("init", "--bare", str(origin))
+    checkout = project_dir / "checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    state_dir = project_dir / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_dir))
+    monkeypatch.setenv("OW_GITHUB_TOKEN", "test-token-not-for-storage")
+    git("init", "-b", "main")
+    git("config", "user.name", "Release Test")
+    git("config", "user.email", "release@example.com")
+    git("config", "commit.gpgsign", "false")
+    key = project_dir / "signing-key"
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
+        check=True,
+        capture_output=True,
+    )
+    signers = project_dir / "allowed-signers"
+    signers.write_text("release@example.com " + key.with_suffix(".pub").read_text())
+    git("config", "gpg.format", "ssh")
+    git("config", "user.signingkey", str(key))
+    git("config", "gpg.ssh.allowedSignersFile", str(signers))
+    git("remote", "add", "origin", str(origin))
+    Path("package.json").write_text('{"name": "example", "version": "1.2.0"}\n')
+    Path("package-lock.json").write_text('{"version": "1.2.0"}\n')
+    Path("CHANGES.md").write_text(
+        "# Changelog\n\n## Version 1.2.0 [2025-08-11]\n\n- Previous release.\n"
+    )
+    git("add", ".")
+    git("commit", "-m", "Initial commit")
+    git("push", "origin", "main")
+    if base != "main":
+        git("checkout", "-b", base)
+        git("push", "origin", base)
+
+    class GitHub:
+        prs = {}
+        releases = {}
+        interrupt_pr = False
+        wait = False
+        port = False
+        alpha = False
+        separate_push_destination = False
+
+        def find_pr(self, head, base, commit):
+            return self.prs.get((head, base))
+
+        def create_pr(self, head, base, title, **kwargs):
+            assert (head, base) not in self.prs, "Duplicate pull request"
+            url = f"https://github.com/test/repo/pull/{len(self.prs) + 1}"
+            self.prs[head, base] = url
+            if self.interrupt_pr:
+                self.interrupt_pr = False
+                raise KeyboardInterrupt
+            return url
+
+        def merged_commit(self, url, branch, commit):
+            if self.wait:
+                raise KeyboardInterrupt
+            assert branch == base
+            assert self.prs[git("branch", "--show-current"), base] == url
+            git("push", "origin", f"{commit}:refs/heads/{base}")
+            if self.separate_push_destination:
+                # Simulate GitHub's merge appearing in the read mirror too.
+                git("push", str(origin), f"{commit}:refs/heads/{base}")
+            return commit
+
+        def find_release(self, tag, title, body):
+            if tag in self.releases:
+                assert self.releases[tag] == body
+                return f"https://github.com/test/repo/releases/tag/{tag}"
+
+        def create_release(self, tag, title, body, **kwargs):
+            assert tag not in self.releases, "Duplicate GitHub release"
+            self.releases[tag] = body
+            return f"https://github.com/test/repo/releases/tag/{tag}"
+
+    gh = GitHub()
+    mocker.patch.object(
+        release,
+        "check_prerequisites",
+        side_effect=lambda config=None: (config or release.load_config(), gh),
+    )
+    mocker.patch.object(release, "run_git_cliff", return_value="- A new feature.")
+    mocker.patch.object(release, "rst_to_markdown", return_value="- A new feature.")
+    mocker.patch.object(release, "normalize_markdown", side_effect=lambda body: body)
+
+    def confirm(message, **kwargs):
+        answer = True
+        if message.startswith("Start the next alpha"):
+            answer = gh.alpha
+        if message.startswith("Do you want to create a PR to port"):
+            answer = gh.port
+        if message.startswith("Press Enter when you have finished editing"):
+            path = Path("CHANGES.md")
+            path.write_text(path.read_text().replace("A new feature", "Reviewed notes"))
+        return mocker.Mock(ask=lambda: answer)
+
+    mocker.patch.object(release.questionary, "confirm", side_effect=confirm)
+    return gh, state_dir
+
+
+def test_resume_partial_file_edits_and_reject_conflicts(capsys, repository):
+    gh, state_dir = repository
+    write = recovery._replace_file
+
+    def interrupt(path, *args, **kwargs):
+        if path.name == "package-lock.json":
+            raise KeyboardInterrupt
+        return write(path, *args, **kwargs)
+
+    with patch.object(recovery, "_replace_file", side_effect=interrupt):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    assert "1.3.0" in Path("CHANGES.md").read_text()
+    assert "1.2.0" in Path("package.json").read_text()
+    lock = Path("package-lock.json")
+    before = lock.read_text()
+    lock.write_text('{"version": "9.9.9"}\n')
+    with pytest.raises(RuntimeError, match="package-lock.json"):
+        release.main()
+    assert "1.2.0" in Path("package.json").read_text()
+    lock.write_text(before)
+
+    release.main()
+    assert "Reviewed notes" in gh.releases["1.3.0"]
+    assert "Apply release file edits" in capsys.readouterr().out
+    assert Path("CHANGES.md").read_text().count("Version 1.3.0") == 1
+    assert len(gh.prs) == 1
+    path = next(state_dir.rglob("state.json"))
+    raw_state = path.read_text()
+    assert "test-token-not-for-storage" not in raw_state
+    state = json.loads(raw_state)
+    assert state["complete"]
+    assert state["checkout"] == str(Path.cwd())
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_resume_when_pr_was_created_and_while_waiting_for_merge(capsys, repository):
+    gh, _ = repository
+    gh.interrupt_pr = True
+    gh.wait = True
+    with pytest.raises(KeyboardInterrupt):
+        release.main()
+    with pytest.raises(KeyboardInterrupt):
+        release.main()
+    gh.wait = False
+    tip = git("rev-parse", "HEAD")
+    release.main()
+    assert git("rev-parse", "1.3.0^{}") == tip
+    assert git("rev-list", "--count", "HEAD") == "2"
+    assert len(gh.prs) == 1
+    assert "Wait for the release pull request to merge" in capsys.readouterr().out
+
+
+def interrupt_before_saving(step):
+    save = recovery.Recovery._save
+
+    def interrupt(state):
+        if step in state.data["steps"]:
+            raise KeyboardInterrupt
+        return save(state)
+
+    return patch.object(recovery.Recovery, "_save", interrupt)
+
+
+def test_resume_after_pushing_tag_and_publishing_release(capsys, repository, mocker):
+    gh, state_dir = repository
+    with interrupt_before_saving("Push the signed release tag"):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    signed_tag = git("rev-parse", "refs/tags/1.3.0")
+    git("verify-tag", "1.3.0")
+    assert (
+        git("ls-remote", "--refs", "origin", "refs/tags/1.3.0").split()[0] == signed_tag
+    )
+    assert not gh.releases
+
+    with interrupt_before_saving("Publish the GitHub release"):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    assert "Reviewed notes" in gh.releases["1.3.0"]
+    revision = git("rev-parse", "HEAD")
+    git("checkout", "--detach", revision)
+    with pytest.raises(RuntimeError, match="Expected checkout of 'main'"):
+        release.main()
+    git("checkout", "main")
+
+    def unexpected_review(*args):
+        raise AssertionError("Resuming must use the saved, reviewed notes")
+
+    mocker.patch.object(
+        release, "get_release_block_from_file", side_effect=unexpected_review
+    )
+    release.main()
+    assert git("rev-parse", "refs/tags/1.3.0") == signed_tag
+    assert git("rev-list", "--count", "HEAD") == "2"
+    assert len(gh.prs) == len(gh.releases) == 1
+    state = json.loads(next(state_dir.rglob("state.json")).read_text())
+    assert state["steps"]["Publish the GitHub release"].endswith("/releases/tag/1.3.0")
+    assert "Next step: Publish the GitHub release" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("repository", ["1.2"], indirect=True)
+def test_resume_changelog_port_after_commit(capsys, repository):
+    gh, _ = repository
+    gh.port = True
+    topic = "chore/port-changelog-1.2.1"
+    with interrupt_before_saving("Commit the changelog port"):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    port_commit = git("rev-parse", "HEAD")
+    assert git("branch", "--show-current") == topic
+    assert git("ls-remote", "origin", f"refs/heads/{topic}") == ""
+
+    release.main()
+    assert git("rev-parse", topic) == port_commit
+    changelog = git("show", f"{topic}:CHANGES.md")
+    assert changelog.count("Reviewed notes") == 1
+    assert changelog.count("Version 1.2.1") == 1
+    assert (topic, "main") in gh.prs
+    assert list(gh.releases) == ["1.2.1"]
+    assert git("branch", "--show-current") == "1.2"
+    assert "Next step: Commit the changelog port" in capsys.readouterr().out
+
+
+def test_resume_alpha_after_direct_push(capsys, repository):
+    gh, _ = repository
+    gh.alpha = True
+    with interrupt_before_saving("Push the alpha bump to the base branch"):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    commit = git("rev-parse", "HEAD")
+    assert git("branch", "--show-current") == "chore/bump-version-1.4.0"
+    assert git("ls-remote", "origin", "refs/heads/main").split()[0] == commit
+
+    release.main()
+    assert git("branch", "--show-current") == "main"
+    assert git("rev-parse", "HEAD") == commit
+    assert git("rev-list", "--count", "HEAD") == "3"
+    assert len(gh.releases) == len(gh.prs) == 1
+    assert Path("CHANGES.md").read_text().count("1.4.0 [unreleased]") == 1
+    assert json.loads(Path("package-lock.json").read_text())["version"] == "1.4.0-alpha"
+    assert (
+        "Next step: Push the alpha bump to the base branch" in capsys.readouterr().out
+    )
+
+
+def test_resume_with_release_files_already_staged(capsys, repository):
+    gh, _ = repository
+    run_git = recovery.git
+
+    def interrupt(*args, **kwargs):
+        result = run_git(*args, **kwargs)
+        if args == ("add", "-u") and kwargs.get("env") is None:
+            raise KeyboardInterrupt
+        return result
+
+    with patch.object(recovery, "git", side_effect=interrupt):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    assert "CHANGES.md" in git("diff", "--cached", "--name-only").splitlines()
+    assert git("rev-list", "--count", "HEAD") == "1"
+
+    release.main()
+    assert git("rev-list", "--count", "HEAD") == "2"
+    assert "Reviewed notes" in gh.releases["1.3.0"]
+    assert "Next step: Commit the release files" in capsys.readouterr().out
+
+
+def test_resume_after_an_invalid_alpha_version(capsys, repository, mocker):
+    gh, state_dir = repository
+    gh.alpha = True
+    choose_version = mocker.patch.object(
+        release, "determine_new_version", side_effect=["1.3.0", "1.3.0", "1.4.0"]
+    )
+    with pytest.raises(RuntimeError, match="greater than 1.3.0"):
+        release.main()
+
+    state = json.loads(next(state_dir.rglob("state.json")).read_text())
+    assert "Choose the next alpha version" not in state["steps"]
+    assert git("branch", "--list", "chore/bump-version-*") == ""
+
+    release.main()
+    assert choose_version.call_count == 3
+    assert json.loads(Path("package.json").read_text())["version"] == "1.4.0-alpha"
+    assert len(gh.releases) == 1
+    assert "Next step: Choose the next alpha version" in capsys.readouterr().out
+
+
+def test_resume_after_pushing_tag_with_separate_push_url(capsys, repository):
+    gh, _ = repository
+    gh.separate_push_destination = True
+    push_destination = Path.cwd().parent / "push.git"
+    git("clone", "--bare", str(Path.cwd().parent / "origin.git"), str(push_destination))
+    git("remote", "set-url", "--push", "origin", str(push_destination))
+
+    with interrupt_before_saving("Push the signed release tag"):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+    assert git("ls-remote", "--refs", "origin", "refs/tags/1.3.0") == ""
+    tag = git("ls-remote", "--refs", str(push_destination), "refs/tags/1.3.0")
+    assert tag.split()[0] == git("rev-parse", "refs/tags/1.3.0")
+
+    release.main()
+    assert git("ls-remote", "--refs", str(push_destination), "refs/tags/1.3.0") == tag
+    assert "Reviewed notes" in gh.releases["1.3.0"]
+    assert len(gh.prs) == 1
+    assert "Next step: Push the signed release tag" in capsys.readouterr().out

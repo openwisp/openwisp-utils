@@ -15,11 +15,13 @@ class SkipSignal(Exception):
     pass
 
 
-def retryable_request(**kwargs):
+def retryable_request(*, before_retry=None, allowed_status=(), **kwargs):
     """Executes a requests call and provides a retry/skip/abort prompt on failure."""
     while True:
         try:
             response = requests.request(**kwargs)
+            if allowed_status and response.status_code in allowed_status:
+                return response
             response.raise_for_status()
             return response
         except requests.RequestException as e:
@@ -46,6 +48,10 @@ def retryable_request(**kwargs):
 
             if decision == "Retry":
                 time.sleep(1)
+                if before_retry:
+                    existing = before_retry()
+                    if existing:
+                        return existing
                 continue
             elif decision == "Skip":
                 raise SkipSignal("User chose to skip this operation.")
