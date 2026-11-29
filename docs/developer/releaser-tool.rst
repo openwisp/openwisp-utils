@@ -91,10 +91,11 @@ are discarded. You will be shown the final changelog block and asked to
 asked to accept it before the files are modified. On an old stable branch,
 only tags reachable from that branch determine the changelog range.
 
-**3. Resilient Error Handling** If a GitHub API operation fails (e.g.,
-creating a pull request), the tool prompts you to **Retry**, **Skip** the
-step (with manual instructions), or **Abort**. If a Git push fails during
-the alpha bump, retry it manually as described below.
+**3. Resilient Error Handling** If creating a pull request or publishing a
+GitHub release fails, the tool prompts you to **Retry**, **Skip** the step
+(with manual instructions), or **Abort**. If the initial GitHub permission
+check fails, fix the token or connection and restart. If a Git push fails
+during the alpha bump, retry it manually as described below.
 
 .. image:: https://raw.githubusercontent.com/openwisp/openwisp-utils/media/docs/releaser/error-handling.png
     :alt: Screenshot of the interactive prompt after a network error, showing Retry, Skip, and Abort options.

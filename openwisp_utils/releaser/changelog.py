@@ -363,6 +363,21 @@ def update_changelog_file(
             content = f.read()
     except FileNotFoundError:
         content = "# Change log\n\n" if is_md else "Changelog\n=========\n\n"
+    else:
+        if not is_md and content.strip():
+            # Docutils assigns depths in order of first appearance. Normalize
+            # existing sections before introducing new heading adornments.
+            try:
+                content = _call_docstrfmt(changelog_path, raw_output=True).stdout
+            except subprocess.CalledProcessError as e:
+                raise RuntimeError(
+                    f"Could not format {changelog_path} before updating it:\n{e.stderr}"
+                ) from e
+            if not content.strip():
+                raise RuntimeError(
+                    f"docstrfmt produced no output for {changelog_path}. "
+                    "Check whether the file is excluded from formatting."
+                )
 
     # Fenced examples can look like release headings and be overwritten.
     if is_md and re.search(r"(?m)^ {0,3}(?:`{3,}|~{3,})", content):
@@ -375,33 +390,17 @@ def update_changelog_file(
     version_heading = r"(?:Version[ \t]+)?\d+\.\d+\.\d+[^\n]*"
     rst_unreleased_title = r"(?:(?:Version[ \t]+)?\S+[ \t]+)?\[Unreleased\][ \t]*"
     rst_release_heading = rf"{version_heading}\n-{{2,}}[ \t]*$"
-    if not is_md and content.strip():
+    if not is_md:
         punctuation = re.escape(string.punctuation)
         rst_headings = re.compile(
-            rf"^(?:([{punctuation}])\1+[ \t]*\n)?"
-            rf"(?:{version_heading}|{rst_unreleased_title})\n([{punctuation}])\2+[ \t]*$",
+            rf"^(?:{version_heading}|{rst_unreleased_title})\n([{punctuation}])\1+[ \t]*$",
             re.IGNORECASE | re.MULTILINE,
         )
-        # A new release already uses docstrfmt's hierarchy (=, -, ~, +).
-        # Normalize legacy headings before inserting it so Docutils cannot
-        # interpret an existing release or a new subsection at the wrong depth.
-        canonical_title = re.match(r"[^\n]+\n=+[ \t]*$", content, re.MULTILINE)
-        if not canonical_title or any(
-            match[1] or match[2] != "-" for match in rst_headings.finditer(content)
-        ):
-            try:
-                content = _call_docstrfmt(changelog_path, raw_output=True).stdout
-            except subprocess.CalledProcessError as e:
-                raise RuntimeError(
-                    f"Could not format {changelog_path} before updating it:\n{e.stderr}"
-                ) from e
-            if any(
-                match[1] or match[2] != "-" for match in rst_headings.finditer(content)
-            ):
-                raise RuntimeError(
-                    f"Release headings in {changelog_path} must be direct subsections "
-                    "of the changelog title. Update the changelog manually."
-                )
+        if any(match[1] != "-" for match in rst_headings.finditer(content)):
+            raise RuntimeError(
+                f"Release headings in {changelog_path} must be direct subsections "
+                "of the changelog title. Update the changelog manually."
+            )
     unreleased_block_regex_str = (
         rf"^(##[ \t]+(?:(?:Version[ \t]+)?\S+[ \t]+)?{markdown_marker}(?:.|\n)*?)(?=\n##\s+|\Z)"
         if is_md
@@ -418,15 +417,13 @@ def update_changelog_file(
             f"{changelog_path} already has an unreleased section. Review it before bumping to alpha."
         )
 
-    if start_unreleased:
-        release_heading = (
-            rf"##[ \t]+{version_heading}" if is_md else rst_release_heading
-        )
-        first_release = re.search(
-            rf"^{release_heading}", content, re.MULTILINE | re.IGNORECASE
-        )
-        if not first_release:
-            raise RuntimeError(f"Could not find a release heading in {changelog_path}.")
+    release_heading = rf"##[ \t]+{version_heading}" if is_md else rst_release_heading
+    first_release = re.search(
+        rf"^{release_heading}", content, re.MULTILINE | re.IGNORECASE
+    )
+    if start_unreleased and not first_release:
+        raise RuntimeError(f"Could not find a release heading in {changelog_path}.")
+    if first_release and (start_unreleased or (not is_md and not unreleased_match)):
         # Keep the preamble outside the block that the next release will replace.
         insertion_point = first_release.start()
         new_content = (

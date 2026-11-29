@@ -525,13 +525,14 @@ Bugfixes
 """
 
 
-@patch("builtins.open", new_callable=mock_open, read_data=SAMPLE_CHANGELOG)
-def test_update_changelog_bugfix_port_flow(mock_file):
+def test_update_changelog_bugfix_port_flow(tmp_path):
     """Test that a ported bugfix release inserts content correctly."""
 
-    update_changelog_file("CHANGES.rst", NEW_RELEASE_BLOCK, is_port=True)
+    path = tmp_path / "CHANGES.rst"
+    path.write_text(SAMPLE_CHANGELOG)
+    update_changelog_file(str(path), NEW_RELEASE_BLOCK, is_port=True)
 
-    written_content = mock_file().write.call_args[0][0]
+    written_content = path.read_text()
 
     assert NEW_RELEASE_BLOCK in written_content
     assert "Version 1.2.0 [Unreleased]" in written_content
@@ -577,7 +578,7 @@ def test_update_changelog_bugfix_port_flow(mock_file):
     ),
 )
 def test_update_changelog_bugfix_port_uses_release_version_order(
-    changelog_path, header, suffix, version, preceding, following
+    tmp_path, changelog_path, header, suffix, version, preceding, following
 ):
     """Tests that a ported bugfix is placed with its stable-version series."""
     changelog = f"""Changelog
@@ -602,9 +603,10 @@ Bugfixes
 
 - Prevented SMS verification bypasses
 """
-    with patch("builtins.open", mock_open(read_data=changelog)) as mock_file:
-        update_changelog_file(changelog_path, new_block, is_port=True)
-    written_content = mock_file().write.call_args[0][0]
+    path = tmp_path / changelog_path
+    path.write_text(changelog)
+    update_changelog_file(str(path), new_block, is_port=True)
+    written_content = path.read_text()
     assert new_block in written_content
     assert (
         written_content.index(f"{header}{preceding}")
@@ -613,14 +615,15 @@ Bugfixes
     ), "A ported release must be inserted above its previous stable release."
 
 
-@patch("builtins.open", new_callable=mock_open, read_data=SAMPLE_CHANGELOG)
-def test_update_changelog_feature_flow(mock_file):
+def test_update_changelog_feature_flow(tmp_path):
     """Test that a feature release REPLACES the unreleased block."""
     feature_release_block = NEW_RELEASE_BLOCK.replace("1.1.3", "1.2.0")
 
-    update_changelog_file("CHANGES.rst", feature_release_block, is_port=False)
+    path = tmp_path / "CHANGES.rst"
+    path.write_text(SAMPLE_CHANGELOG)
+    update_changelog_file(str(path), feature_release_block, is_port=False)
 
-    written_content = mock_file().write.call_args[0][0]
+    written_content = path.read_text()
 
     assert "Version 1.2.0" in written_content
     assert "Version 1.2.0 [Unreleased]" not in written_content
@@ -712,20 +715,18 @@ def test_process_changelog_dependencies_as_last_section():
     assert "- Bumped ``package-a>=1.2.3``" in processed_text
 
 
-def test_update_changelog_no_unreleased_section_fallback():
+@pytest.mark.parametrize("target", ["", ".. _changes:\n\n"])
+def test_update_changelog_no_unreleased_section_fallback(tmp_path, target):
     """Test the fallback logic when the '[Unreleased]' section is missing."""
-    initial_content = (
-        "Changelog\n=========\n\nVersion 1.0.0\n-------------\n- Initial release."
-    )
+    initial_content = f"{target}Changelog\n=========\n\nVersion 1.0.0\n-------------\n\n- Initial release."
     new_block = "Version 1.1.0\n-------------\n- New feature."
-    with patch("builtins.open", mock_open(read_data=initial_content)) as m:
-        update_changelog_file("CHANGES.rst", new_block)
-        written_content = m().write.call_args[0][0]
-        expected = (
-            "Changelog\n=========\n\nVersion 1.1.0\n-------------\n- "
-            "New feature.\n\nVersion 1.0.0\n-------------\n- Initial release.\n"
-        )
-        assert written_content == expected
+    path = tmp_path / "CHANGES.rst"
+    path.write_text(initial_content)
+    update_changelog_file(str(path), new_block)
+    assert path.read_text() == (
+        f"{target}Changelog\n=========\n\nVersion 1.1.0\n-------------\n- "
+        "New feature.\n\nVersion 1.0.0\n-------------\n\n- Initial release.\n"
+    )
 
 
 def test_main_flow_no_changes_found(mock_all):
@@ -924,11 +925,16 @@ def test_alpha_rejects_rst_unreleased_with_trailing_spaces(project_dir):
 
 
 @pytest.mark.parametrize(
-    ("title_line", "release_line", "overline"),
-    [("=", "-", False), ("=", "~", False), ("+", "~", False), ("=", "+", True)],
+    ("title_line", "release_line", "overline", "historic_notes"),
+    [
+        ("=", "-", False, "Historic fixes\n^^^^^^^^^^^^^^\n\n- Old.\n"),
+        ("=", "~", False, "- Old.\n"),
+        ("+", "~", False, "- Old.\n"),
+        ("=", "+", True, "- Old.\n"),
+    ],
 )
 def test_alpha_cycle_preserves_rst_subsections(
-    project_dir, title_line, release_line, overline
+    project_dir, title_line, release_line, overline, historic_notes
 ):
     path = project_dir / "CHANGES.rst"
     old_title = "Version 1.3.0"
@@ -938,7 +944,7 @@ def test_alpha_cycle_preserves_rst_subsections(
         old_heading = f"{old_underline}\n{old_heading}"
     path.write_text(
         f"Changelog\n{title_line * 9}\n\nSee the release policy.\n\n"
-        f"{old_heading}\n\n- Old.\n"
+        f"{old_heading}\n\n{historic_notes}"
     )
     start_unreleased_section(
         {"changelog_path": path.name, "changelog_format": "rst"}, "1.4.0"
@@ -968,7 +974,14 @@ def test_alpha_cycle_preserves_rst_subsections(
             "Changelog",
             [
                 (title, [("Features", []), ("Changes", [("Dependencies", [])])]),
-                (old_title, []),
+                (
+                    old_title,
+                    (
+                        [("Historic fixes", [])]
+                        if "Historic fixes" in historic_notes
+                        else []
+                    ),
+                ),
             ],
         )
     ]
@@ -976,15 +989,34 @@ def test_alpha_cycle_preserves_rst_subsections(
     assert "- Old." in content
 
 
-def test_release_rejects_nested_rst_history_without_writing(project_dir):
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Version 1.4.0 [unreleased]\n--------------------------\n\n"
+        "Work in progress.\n\nVersion 1.3.0\n~~~~~~~~~~~~~",
+        "Introduction\n~~~~~~~~~~~~\n\nVersion 1.4.0 [unreleased]\n--------------------------\n\n"
+        "Work in progress.\n\nVersion 1.3.0\n-------------",
+    ],
+)
+def test_release_rejects_nested_rst_history_without_writing(project_dir, body):
     path = project_dir / "CHANGES.rst"
-    original = (
-        "Changelog\n=========\n\nVersion 1.4.0 [unreleased]\n--------------------------\n\n"
-        "Work in progress.\n\nVersion 1.3.0\n~~~~~~~~~~~~~\n\n- Keep the old notes.\n"
-    )
+    original = f"Changelog\n=========\n\n{body}\n\n- Keep the old notes.\n"
     path.write_text(original)
 
     with pytest.raises(RuntimeError, match="must be direct subsections"):
+        update_changelog_file(path.name, NEW_RELEASE_BLOCK)
+
+    assert path.read_text() == original
+
+
+@patch("openwisp_utils.releaser.changelog._call_docstrfmt")
+def test_release_rejects_empty_formatter_output_without_writing(formatter, project_dir):
+    path = project_dir / "CHANGES.rst"
+    original = ".. _changes:\n\nChangelog\n=========\n\nVersion 1.3.0\n-------------\n\n- Old.\n"
+    path.write_text(original)
+    formatter.return_value.stdout = ""
+
+    with pytest.raises(RuntimeError, match="produced no output"):
         update_changelog_file(path.name, NEW_RELEASE_BLOCK)
 
     assert path.read_text() == original
