@@ -634,34 +634,39 @@ def test_release_stops_when_reviewed_rst_notes_cannot_be_read(mock_all):
 
 @pytest.mark.parametrize("path_key", ["changelog_path", "version_path"])
 def test_alpha_rejects_symlinked_paths_before_editing(project_dir, mocker, path_key):
-    config = {
-        "package_type": "npm",
-        "changelog_format": "md",
-        "changelog_path": "CHANGES.md",
-        "version_path": "package.json",
-        "CURRENT_VERSION": [1, 3, 0, "final"],
-    }
+    paths = {"changelog_path": "CHANGES.md", "version_path": "package.json"}
     target = project_dir / "other-file"
-    target.touch()
-    for key in ("changelog_path", "version_path"):
-        path = project_dir / config[key]
+    target.write_text('{"version": "1.3.0"}')
+    for key, name in paths.items():
+        path = project_dir / name
         if key == path_key:
             path.symlink_to(target.name)
         else:
-            path.touch()
-    mocker.patch("openwisp_utils.releaser.bump.load_config", return_value=config)
+            path.write_text('{"version": "1.3.0"}')
     git = mocker.patch("openwisp_utils.releaser.bump.subprocess.run")
-    git.side_effect = [
-        MagicMock(stdout=output) for output in ("", "", "tip\ntip", str(project_dir))
-    ]
+    output = {
+        "rev-parse": "tip\ntip",
+        "--show-toplevel": str(project_dir),
+        "remote": b"example.git",
+    }
+    git.side_effect = lambda args, **kwargs: MagicMock(
+        stdout=output.get(args[-1], output.get(args[1], ""))
+    )
     update_changelog = mocker.patch(
         "openwisp_utils.releaser.bump.start_unreleased_section",
         side_effect=AssertionError("The changelog writer must not run"),
     )
     update_version = mocker.patch("openwisp_utils.releaser.bump.bump_version_files")
-    with pytest.raises(
-        RuntimeError, match="must be a regular file inside the checkout"
-    ):
-        start_next_alpha(MagicMock(), "main", "1.3.0", "1.4.0")
+    real_open = open
+
+    def guarded_open(path, *args, **kwargs):
+        assert path != paths[path_key], "Configuration opened the symlink"
+        return real_open(path, *args, **kwargs)
+
+    with patch("builtins.open", side_effect=guarded_open):
+        with pytest.raises(
+            RuntimeError, match="must be a regular file inside the checkout"
+        ):
+            start_next_alpha(MagicMock(), "main", "1.3.0", "1.4.0")
     update_changelog.assert_not_called()
     update_version.assert_not_called()

@@ -39,7 +39,24 @@ def start_next_alpha(gh, base, released_version, next_version):
         raise RuntimeError(
             f"Local '{base}' must match 'origin/{base}' before starting the next alpha cycle."
         )
-    config = load_config()
+    checkout = Path(git("rev-parse", "--show-toplevel")).resolve()
+
+    def open_tracked_file(name, *args, **kwargs):
+        # Check paths before reading from the just-pulled tree, not just before writes.
+        path = Path.cwd() / name
+        if (
+            not path.is_relative_to(checkout)
+            or path.resolve() != path
+            or not path.is_file()
+        ):
+            raise RuntimeError(f"{name} must be a regular file inside the checkout.")
+        try:
+            git("--literal-pathspecs", "ls-files", "--error-unmatch", "--", name)
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(f"{name} must be tracked by Git.") from e
+        return open(name, *args, **kwargs)
+
+    config = load_config(open_file=open_tracked_file)
     if not supports_alpha(config) or get_current_version(config) != (
         released_version,
         "final",
@@ -49,23 +66,6 @@ def start_next_alpha(gh, base, released_version, next_version):
             "Review the branch before bumping to alpha."
         )
     changelog = config["changelog_path"]
-    version_path = config["version_path"]
-    checkout = Path(git("rev-parse", "--show-toplevel")).resolve()
-    # The just-pulled tree must not redirect either write outside the checkout.
-    for name in (changelog, version_path):
-        path = Path.cwd() / name
-        if (
-            not path.is_relative_to(checkout)
-            or path.resolve() != path
-            or not path.is_file()
-        ):
-            raise RuntimeError(f"{name} must be a regular file inside the checkout.")
-    try:
-        git("ls-files", "--error-unmatch", "--", changelog, version_path)
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(
-            "The changelog and version file must be tracked by Git."
-        ) from e
     branch = f"chore/bump-version-{next_version}"
     title = f"[bump] Bumped version to {next_version} alpha"
     git("checkout", "-b", branch)
