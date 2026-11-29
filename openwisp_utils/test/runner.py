@@ -1,5 +1,6 @@
 """Validate focused test labels without choosing a test runner."""
 
+import os
 import re
 import sys
 from importlib import import_module
@@ -185,3 +186,63 @@ def parse_test_files(
         if require_exists and not path.is_file():
             raise InvalidTestArgument("Unsupported test argument")
     return matches, flags
+
+
+def prepare_focused_django_tests(
+    arguments, label_pattern, sample_modules=(), allowed_flags=()
+):
+    """Prepare validated focused arguments before Django loads its settings.
+
+    Sample and regular tests need different model configurations, so they
+    cannot be mixed. The caller must still initialize Django and validate
+    the returned labels before executing the tests.
+    """
+    if isinstance(sample_modules, str):
+        sample_modules = (sample_modules,)
+    labels, flags = parse_test_arguments(
+        arguments, label_pattern, allowed_flags, require_label=True
+    )
+    sample_labels = [
+        label for label in labels if label.group("module") in sample_modules
+    ]
+    if sample_labels and len(sample_labels) != len(labels):
+        raise InvalidTestArgument(
+            "Unsupported test argument: run sample app tests separately"
+        )
+    if sample_labels:
+        os.environ["SAMPLE_APP"] = "1"
+    else:
+        os.environ.pop("SAMPLE_APP", None)
+    sys.argv[1:] = ["test", *(label.group(0) for label in labels), *flags]
+    return labels
+
+
+def prepare_focused_pytest_tests(labels, flags, modules):
+    """Translate approved pytest labels while retaining Django test settings.
+
+    The caller supplies the module-to-file mapping and must prepare
+    Django's settings before calling pytest. Do not mix Django and pytest
+    selections.
+    """
+    selected = [label for label in labels if label.group("module") in modules]
+    if not selected:
+        return None
+    if len(selected) != len(labels):
+        raise InvalidTestArgument("Run pytest and Django tests separately")
+    if any(
+        label.group("class") and not label.group("class").startswith("Test")
+        for label in labels
+    ):
+        raise InvalidTestArgument("Unsupported test argument")
+    if any(flag not in ("--failfast", "--noinput") for flag in flags):
+        raise InvalidTestArgument("Unsupported test argument")
+    nodes = []
+    for label in labels:
+        module = label.group("module")
+        suffix = label.group(0).removeprefix(module).replace(".", "::")
+        nodes.append(modules[module] + suffix)
+    if "--failfast" in flags:
+        nodes.append("-x")
+    # Several test settings modules detect test mode through sys.argv.
+    sys.argv[1:] = ["test"]
+    return nodes
