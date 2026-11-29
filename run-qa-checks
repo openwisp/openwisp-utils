@@ -10,7 +10,7 @@ qa-checks () {
 
 pre-push-checks () {
     checks=(
-        "./runtests.py --parallel"
+        "./runtests --suite --parallel"
     )
     for (( i = 0; i < ${#checks[@]} ; i++ )); do
         eval "${checks[$i]}" || { echo "'${checks[$i]}' failed!"; exit 1; }
