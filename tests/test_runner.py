@@ -1,5 +1,7 @@
 """Check the full coverage runner's entry points."""
 
+import contextlib
+import io
 import runpy
 import sys
 import unittest
@@ -35,6 +37,7 @@ class TestFullSuite(unittest.TestCase):
         runner = runpy.run_path("runtests")
         for flags, runs_pytest in (
             (["--parallel"], True),
+            (["--parallel", "--exclude-tag=selenium_tests"], True),
             (["--tag=selenium_tests"], False),
         ):
             with self.subTest(flags=flags):
@@ -45,5 +48,45 @@ class TestFullSuite(unittest.TestCase):
                         ) as django:
                             with patch("pytest.main", return_value=0) as pytest:
                                 self.assertEqual(runner["main"](), 0)
-                self.assertEqual(django.call_args.args[0][1], "test")
+                self.assertEqual(
+                    django.call_args.args[0],
+                    [
+                        "runtests",
+                        "test",
+                        "test_project",
+                        "openwisp_utils.metric_collection",
+                        "openwisp_utils.tests",
+                        *flags,
+                    ],
+                )
                 self.assertEqual(pytest.called, runs_pytest)
+                if runs_pytest:
+                    pytest.assert_called_once_with(["openwisp_utils/releaser/tests"])
+
+    def test_suite_rejects_unsupported_arguments(self):
+        runner = runpy.run_path("runtests")
+        with patch.object(sys, "argv", ["runtests", "--suite", "--settings=other"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(runner["main"](), 2)
+
+    def test_suite_propagates_django_failure(self):
+        runner = runpy.run_path("runtests")
+        with patch.object(sys, "argv", ["runtests", "--suite", "--parallel"]):
+            with patch.dict("os.environ"):
+                with patch(
+                    "django.core.management.execute_from_command_line",
+                    side_effect=SystemExit(1),
+                ):
+                    with patch("pytest.main") as pytest:
+                        with self.assertRaises(SystemExit) as error:
+                            runner["main"]()
+        self.assertEqual(error.exception.code, 1)
+        pytest.assert_not_called()
+
+    def test_suite_returns_pytest_failure(self):
+        runner = runpy.run_path("runtests")
+        with patch.object(sys, "argv", ["runtests", "--suite", "--parallel"]):
+            with patch.dict("os.environ"):
+                with patch("django.core.management.execute_from_command_line"):
+                    with patch("pytest.main", return_value=1):
+                        self.assertEqual(runner["main"](), 1)
