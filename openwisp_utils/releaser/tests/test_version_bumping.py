@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from unittest.mock import mock_open, patch
 
@@ -433,3 +434,19 @@ def test_bump_npm_rejects_symlinked_lockfile(
     with pytest.raises(RuntimeError, match=rf"{lockfile} is a symlink"):
         bump_version_files(config, "1.4.0", alpha=alpha)
     assert manifest.read_text() == original
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires O_NOFOLLOW")
+def test_bump_npm_opens_lockfile_without_following_symlinks(project_dir, init_git_repo):
+    init_git_repo(project_dir)
+    (project_dir / "package.json").write_text('{"version": "1.3.0"}\n')
+    lockfile = "package-lock.json"
+    (project_dir / lockfile).write_text('{"version": "1.3.0"}\n')
+    subprocess.run(["git", "add", "--", lockfile], check=True, capture_output=True)
+    config = {"version_path": "package.json", "package_type": "npm"}
+    with patch("openwisp_utils.releaser.version.os.open", wraps=os.open) as open_file:
+        bump_version_files(config, "1.4.0")
+    open_file.assert_called_once()
+    path, flags = open_file.call_args.args
+    assert path == lockfile
+    assert flags & os.O_NOFOLLOW
