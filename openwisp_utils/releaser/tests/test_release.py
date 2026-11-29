@@ -68,7 +68,16 @@ def test_release_body_is_normalized(
         "openwisp_utils.releaser.release.normalize_markdown",
         side_effect=lambda value: f"normalized: {value}",
     )
+    changelog = MagicMock()
+    changelog.attach_mock(mock_all["format_file"], "format_file")
+    changelog.attach_mock(mock_all["get_release_block_from_file"], "read_notes")
     run_release()
+    if changelog_format == "rst":
+        assert [call[0] for call in changelog.mock_calls] == [
+            "format_file",
+            "format_file",
+            "read_notes",
+        ]
     expected_body = "# Features\n\n- A wrapped\n  item."
     if converted_body:
         expected_body = converted_body
@@ -363,7 +372,6 @@ def test_main_flow_no_version_prefix_style(mock_all):
     # Config where the "Version" prefix is not used
     mock_config, _ = mock_all["check_prerequisites"].return_value
     mock_config["changelog_uses_version_prefix"] = False
-    mock_all["get_release_block_from_file"].return_value = None
 
     run_release()
 
@@ -613,3 +621,12 @@ def test_alpha_does_not_fall_back_on_a_non_fast_forward_push(mock_run):
     )
     with pytest.raises(subprocess.CalledProcessError):
         _push_alpha_to_base("master")
+
+
+def test_release_stops_when_reviewed_rst_notes_cannot_be_read(mock_all):
+    mock_all["get_release_block_from_file"].return_value = None
+    _, github = mock_all["check_prerequisites"].return_value
+    with pytest.raises(RuntimeError, match="Could not find the reviewed RST heading"):
+        run_release()
+    github.create_pr.assert_not_called()
+    github.create_release.assert_not_called()

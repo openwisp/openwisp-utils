@@ -298,17 +298,23 @@ def main():
     )
     questionary.confirm("Press Enter when you have finished editing...").ask()
 
+    is_rst = config["changelog_format"] == "rst"
+    if is_rst:
+        # The extractor expects normalized headings, including after manual edits.
+        format_file_with_docstrfmt(changelog_path)
     print("\nReading final changelog content from disk...")
     latest_changelog_block = get_release_block_from_file(config, new_version)
     if not latest_changelog_block:
+        if is_rst:
+            raise RuntimeError(
+                f"Could not find the reviewed RST heading for {new_version} in "
+                f"{changelog_path}. Correct the heading before publishing."
+            )
         print(
             "\nWarning: Could not re-read the changelog block. Using initially generated content.",
             file=sys.stderr,
         )
         latest_changelog_block = full_release_block
-
-    if config["changelog_format"] == "rst":
-        format_file_with_docstrfmt(changelog_path)
 
     release_branch = f"release/{new_version}"
     pr_title = f"[release] Version {new_version}"
