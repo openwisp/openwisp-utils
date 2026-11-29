@@ -4,9 +4,9 @@ The Releaser Tool
 .. include:: ../partials/developer-docs.rst
 
 This interactive command-line tool streamlines the entire project release
-workflow, from generating a change log to creating a draft release on
-GitHub. It is designed to be resilient, allowing you to recover from
-common failures like network errors without starting over.
+workflow, from generating a change log to publishing a release on GitHub.
+It is designed to be resilient, allowing you to recover from common
+failures like network errors without starting over.
 
 Prerequisites
 -------------
@@ -87,14 +87,20 @@ For example, ``26.09.0`` becomes ``26.09.1`` (bugfix) or ``26.10.0``
 recent commits. Entries include commit bodies but omit Git trailers and
 issue-reference footers. Backport markers in the format ``[backport
 <version>]`` are removed, and entries containing only a backport marker
-are discarded. You will be shown the final changelog block and asked to
-asked to accept it before the files are modified. On an old stable branch,
-only tags reachable from that branch determine the changelog range.
+are discarded. You can review the generated notes before the releaser
+modifies any files. On an old stable branch, only tags reachable from that
+branch determine the changelog range.
 
-**3. Resilient Error Handling** If any network operation fails (e.g.,
-creating a pull request), the tool won't crash. Instead, it will prompt
-you to **Retry**, **Skip** the step (with manual instructions), or
-**Abort**.
+If your Markdown changelog contains fenced code, save and remove the full
+blocks before running the release. Restore them during file review and
+check the published notes. If this blocks the alpha bump, open a pull
+request with the version, changelog, and any npm lockfile updates. Port
+release notes manually if the destination changelog contains fenced code.
+
+**3. Resilient Error Handling** If creating a pull request or publishing a
+GitHub release fails, the tool prompts you to **Retry**, **Skip** the step
+(with manual instructions), or **Abort**. If the initial GitHub permission
+check fails, fix the token or connection and restart.
 
 .. image:: https://raw.githubusercontent.com/openwisp/openwisp-utils/media/docs/releaser/error-handling.png
     :alt: Screenshot of the interactive prompt after a network error, showing Retry, Skip, and Abort options.
@@ -112,9 +118,12 @@ process:
 4. Pushes the new branch to GitHub.
 5. Creates a pull request and waits for you to merge it.
 6. Once merged, it creates and pushes a signed git tag.
-7. Finally, it creates a draft release on GitHub with the changelog notes.
+7. Publishes the GitHub release with the changelog notes.
 8. If releasing a bugfix, it offers to port the changelog to the ``main``
    or ``master`` branch, maintaining descending release-version order.
+9. After a Python or npm feature release, it offers to bump the next alpha
+   version and start its changelog section. It opens a pull request if the
+   release branch rejects the push.
 
 GitHub release descriptions are normalized without paragraph wrapping
 before submission. This does not modify the changelog file.

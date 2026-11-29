@@ -171,7 +171,7 @@ def normalize_markdown(text):
     ).strip()
 
 
-def _call_docstrfmt(file_path):
+def _call_docstrfmt(file_path, *, raw_output=False):
     return subprocess.run(
         [
             "docstrfmt",
@@ -180,6 +180,7 @@ def _call_docstrfmt(file_path):
             "=-~+^\"'.:",
             "--line-length",
             "74",
+            *(["--raw-output"] if raw_output else []),
             file_path,
         ],
         check=True,
