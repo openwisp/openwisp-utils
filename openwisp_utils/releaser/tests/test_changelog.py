@@ -6,6 +6,8 @@ import tempfile
 from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
+from docutils import nodes
+from docutils.core import publish_doctree
 from openwisp_utils.releaser.changelog import (
     find_cliff_config,
     format_rst_block,
@@ -16,6 +18,7 @@ from openwisp_utils.releaser.changelog import (
 )
 from openwisp_utils.releaser.release import main as run_release
 from openwisp_utils.releaser.release import update_changelog_file
+from openwisp_utils.releaser.utils import _call_docstrfmt
 from openwisp_utils.tests import capture_stderr
 
 
@@ -806,20 +809,8 @@ def test_start_unreleased_section_preserves_existing_notes(
             "Version 1.3.0\n-------------",
             "Version 1.4.0 [2026-02-01]\n--------------------------",
         ),
-        (
-            "rst",
-            "Changelog\n=========",
-            "Version 1.3.0 [2026-01-01]\n~~~~~~~~~~~~~~~~~~~~~~~~~~",
-            "Version 1.4.0 [2026-02-01]\n--------------------------",
-        ),
-        (
-            "rst",
-            "Changelog\n=========",
-            "~~~~~~~~~~~~~~~~~~~~~~~~~~\nVersion 1.3.0 [2026-01-01]\n~~~~~~~~~~~~~~~~~~~~~~~~~~",
-            "Version 1.4.0 [2026-02-01]\n--------------------------",
-        ),
     ],
-    ids=["markdown", "rst-dated", "rst-undated", "rst-tilde-underline", "rst-overline"],
+    ids=["markdown", "rst-dated", "rst-undated"],
 )
 def test_alpha_cycle_preserves_intro_and_release_history(
     project_dir, ext, title, released, next_release
@@ -833,11 +824,6 @@ def test_alpha_cycle_preserves_intro_and_release_history(
     start_unreleased_section(config, "1.4.0")
     update_changelog_file(path.name, f"{next_release}\n\n- New entry.")
 
-    if ext == "rst" and "~" in released:
-        release_title = next_release.splitlines()[0]
-        next_release = f"{release_title}\n{'~' * len(release_title)}"
-        if released.startswith("~"):
-            next_release = f"{'~' * len(release_title)}\n{next_release}"
     assert (
         path.read_text()
         == f"{introduction}\n\n{next_release}\n\n- New entry.\n\n{history}"
@@ -876,43 +862,27 @@ def test_alpha_cycle_rejects_unversioned_rst_unreleased(project_dir):
     assert path.read_text() == original
 
 
-def test_release_replaces_overlined_rst_unreleased(project_dir):
+@pytest.mark.parametrize("overline", [False, True])
+def test_release_replaces_legacy_rst_unreleased_heading(project_dir, overline):
     path = project_dir / "CHANGES.rst"
     old = "Version 1.4.0 [unreleased]"
-    adornment = "=" * len(old)
-    history = "Version 1.3.0\n-------------\n\n- Old entry.\n"
+    historic = "Version 1.3.0"
+    old_line = "~" * len(old)
+    historic_line = "~" * len(historic)
+    heading = f"{old}\n{old_line}"
+    historic_heading = f"{historic}\n{historic_line}"
+    if overline:
+        heading = f"{old_line}\n{heading}"
+        historic_heading = f"{historic_line}\n{historic_heading}"
     path.write_text(
-        f"Changelog\n=========\n\n{adornment}\n{old}\n{adornment}\n\nWork in progress.\n\n{history}"
+        f"Changelog\n=========\n\n{heading}\n\nWork in progress.\n\n"
+        f"{historic_heading}\n\n- Old entry.\n"
     )
-    new = "Version 1.4.0 [2026-02-01]"
-    update_changelog_file(path.name, f"{new}\n{'-' * len(new)}\n\n- New entry.")
-    new_line = "=" * len(new)
+    new = "Version 1.4.0 [2026-02-01]\n--------------------------\n\n- New entry."
+    update_changelog_file(path.name, new)
     assert (
         path.read_text()
-        == f"Changelog\n=========\n\n{new_line}\n{new}\n{new_line}\n\n- New entry.\n\n{history}"
-    )
-
-
-@pytest.mark.parametrize("overline", [False, True])
-def test_alpha_section_preserves_rst_release_heading_style(project_dir, overline):
-    path = project_dir / "CHANGES.rst"
-    title = "Version 1.3.0"
-    line = "~" * len(title)
-    old_heading = f"{line}\n{title}\n{line}" if overline else f"{title}\n{line}"
-    path.write_text(f"Changelog\n=========\n\n{old_heading}\n\n- Old entry.\n")
-    start_unreleased_section(
-        {"changelog_path": path.name, "changelog_format": "rst"}, "1.4.0"
-    )
-    new_title = "Version 1.4.0 [unreleased]"
-    new_line = "~" * len(new_title)
-    new_heading = (
-        f"{new_line}\n{new_title}\n{new_line}"
-        if overline
-        else f"{new_title}\n{new_line}"
-    )
-    assert (
-        path.read_text()
-        == f"Changelog\n=========\n\n{new_heading}\n\nWork in progress.\n\n{old_heading}\n\n- Old entry.\n"
+        == f"Changelog\n=========\n\n{new}\n\n{historic}\n-------------\n\n- Old entry.\n"
     )
 
 
@@ -931,15 +901,90 @@ def test_port_preserves_overlined_rst_release(project_dir):
         "Version 1.3.1 [2026-02-01]\n--------------------------\n\n- Bugfix.",
         is_port=True,
     )
-    assert history in path.read_text()
+    assert path.read_text() == (
+        "Changelog\n=========\n\nVersion 1.4.0 [unreleased]\n--------------------------\n\n"
+        "Work in progress.\n\nVersion 1.3.1 [2026-02-01]\n--------------------------\n\n"
+        "- Bugfix.\n\nVersion 1.3.0\n-------------\n\n- Old entry.\n"
+    )
 
 
-def test_release_preserves_unreleased_rst_underline(project_dir):
+def test_alpha_rejects_rst_unreleased_with_trailing_spaces(project_dir):
     path = project_dir / "CHANGES.rst"
+    original = (
+        "Changelog\n=========\n\nVersion 1.4.0 [unreleased]  \n"
+        "--------------------------\n\nImportant unfinished notes.\n\n"
+        "Version 1.3.0\n-------------\n\n- Old.\n"
+    )
+    path.write_text(original)
+    with pytest.raises(RuntimeError, match="already has an unreleased section"):
+        start_unreleased_section(
+            {"changelog_path": path.name, "changelog_format": "rst"}, "1.5.0"
+        )
+    assert path.read_text() == original
+
+
+@pytest.mark.parametrize(
+    ("title_line", "release_line", "overline"),
+    [("=", "-", False), ("=", "~", False), ("+", "~", False), ("=", "+", True)],
+)
+def test_alpha_cycle_preserves_rst_subsections(
+    project_dir, title_line, release_line, overline
+):
+    path = project_dir / "CHANGES.rst"
+    old_title = "Version 1.3.0"
+    old_underline = release_line * len(old_title)
+    old_heading = f"{old_title}\n{old_underline}"
+    if overline:
+        old_heading = f"{old_underline}\n{old_heading}"
     path.write_text(
-        "Changelog\n=========\n\nVersion 1.4.0 [unreleased]\n~~~~~~~~~~~~~~~~~~~~~~~~~~\n\n"
-        "Work in progress.\n\nVersion 1.3.0\n~~~~~~~~~~~~~\n\n- Old entry.\n"
+        f"Changelog\n{title_line * 9}\n\nSee the release policy.\n\n"
+        f"{old_heading}\n\n- Old.\n"
+    )
+    start_unreleased_section(
+        {"changelog_path": path.name, "changelog_format": "rst"}, "1.4.0"
+    )
+    assert (
+        "Version 1.4.0 [unreleased]\n--------------------------\n" in path.read_text()
     )
     title = "Version 1.4.0 [2026-02-01]"
-    update_changelog_file(path.name, f"{title}\n{'-' * len(title)}\n\n- New entry.")
-    assert f"{title}\n{'~' * len(title)}\n" in path.read_text()
+    update_changelog_file(
+        path.name,
+        f"{title}\n{'-' * len(title)}\n\nFeatures\n~~~~~~~~\n\n- New.\n\n"
+        "Changes\n~~~~~~~\n\nDependencies\n++++++++++++\n\n- Updated.\n",
+    )
+    _call_docstrfmt(path.name)
+    content = path.read_text()
+    tree = publish_doctree(content, settings_overrides={"doctitle_xform": False})
+
+    def hierarchy(node):
+        return [
+            (section[0].astext(), hierarchy(section))
+            for section in node.children
+            if isinstance(section, nodes.section)
+        ]
+
+    assert hierarchy(tree) == [
+        (
+            "Changelog",
+            [
+                (title, [("Features", []), ("Changes", [("Dependencies", [])])]),
+                (old_title, []),
+            ],
+        )
+    ]
+    assert "See the release policy." in content
+    assert "- Old." in content
+
+
+def test_release_rejects_nested_rst_history_without_writing(project_dir):
+    path = project_dir / "CHANGES.rst"
+    original = (
+        "Changelog\n=========\n\nVersion 1.4.0 [unreleased]\n--------------------------\n\n"
+        "Work in progress.\n\nVersion 1.3.0\n~~~~~~~~~~~~~\n\n- Keep the old notes.\n"
+    )
+    path.write_text(original)
+
+    with pytest.raises(RuntimeError, match="must be direct subsections"):
+        update_changelog_file(path.name, NEW_RELEASE_BLOCK)
+
+    assert path.read_text() == original

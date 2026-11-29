@@ -373,23 +373,39 @@ def update_changelog_file(
     # Markdown may escape the brackets to prevent a reference link.
     markdown_marker = r"\\?\[Unreleased\\?\]"
     version_heading = r"(?:Version[ \t]+)?\d+\.\d+\.\d+[^\n]*"
-
-    # Match repeated punctuation so undated RST headings still have a clear boundary.
-    def adornment(name):
-        return rf"(?P<{name}>[{re.escape(string.punctuation)}])(?P={name})+[ \t]*"
-
-    release_underline = adornment("release_underline")
-    release_overline = adornment("release_overline")
-    rst_release_heading = (
-        rf"(?:{release_overline}\n)?{version_heading}\n{release_underline}$"
-    )
-    unreleased_overline = adornment("unreleased_overline")
-    unreleased_underline = adornment("unreleased_underline")
+    rst_unreleased_title = r"(?:(?:Version[ \t]+)?\S+[ \t]+)?\[Unreleased\][ \t]*"
+    rst_release_heading = rf"{version_heading}\n-{{2,}}[ \t]*$"
+    if not is_md and content.strip():
+        punctuation = re.escape(string.punctuation)
+        rst_headings = re.compile(
+            rf"^(?:([{punctuation}])\1+[ \t]*\n)?"
+            rf"(?:{version_heading}|{rst_unreleased_title})\n([{punctuation}])\2+[ \t]*$",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        # A new release already uses docstrfmt's hierarchy (=, -, ~, +).
+        # Normalize legacy headings before inserting it so Docutils cannot
+        # interpret an existing release or a new subsection at the wrong depth.
+        canonical_title = re.match(r"[^\n]+\n=+[ \t]*$", content, re.MULTILINE)
+        if not canonical_title or any(
+            match[1] or match[2] != "-" for match in rst_headings.finditer(content)
+        ):
+            try:
+                content = _call_docstrfmt(changelog_path, raw_output=True).stdout
+            except subprocess.CalledProcessError as e:
+                raise RuntimeError(
+                    f"Could not format {changelog_path} before updating it:\n{e.stderr}"
+                ) from e
+            if any(
+                match[1] or match[2] != "-" for match in rst_headings.finditer(content)
+            ):
+                raise RuntimeError(
+                    f"Release headings in {changelog_path} must be direct subsections "
+                    "of the changelog title. Update the changelog manually."
+                )
     unreleased_block_regex_str = (
         rf"^(##[ \t]+(?:(?:Version[ \t]+)?\S+[ \t]+)?{markdown_marker}(?:.|\n)*?)(?=\n##\s+|\Z)"
         if is_md
-        else rf"^(?:{unreleased_overline}\n)?(?:(?:Version[ \t]+)?\S+[ \t]+)?"
-        rf"\[Unreleased\]\n{unreleased_underline}$"
+        else rf"^{rst_unreleased_title}\n-{{2,}}[ \t]*$"
         rf"(?:.|\n)*?(?=\n{rst_release_heading}|\Z)"
     )
     unreleased_block_regex = re.compile(
@@ -402,15 +418,6 @@ def update_changelog_file(
             f"{changelog_path} already has an unreleased section. Review it before bumping to alpha."
         )
 
-    def style_rst_block(block, character, has_overline):
-        title, _, body = block.partition("\n\n")
-        title = title.splitlines()[0]
-        line = character * len(title)
-        heading = f"{title}\n{line}"
-        if has_overline:
-            heading = f"{line}\n{heading}"
-        return f"{heading}\n\n{body}"
-
     if start_unreleased:
         release_heading = (
             rf"##[ \t]+{version_heading}" if is_md else rst_release_heading
@@ -420,12 +427,6 @@ def update_changelog_file(
         )
         if not first_release:
             raise RuntimeError(f"Could not find a release heading in {changelog_path}.")
-        if not is_md:
-            new_block = style_rst_block(
-                new_block,
-                first_release.group("release_underline"),
-                first_release.group("release_overline"),
-            )
         # Keep the preamble outside the block that the next release will replace.
         insertion_point = first_release.start()
         new_content = (
@@ -473,16 +474,6 @@ def update_changelog_file(
             )
         else:
             insertion_point = unreleased_match.end()
-        if not is_md:
-            preceding = content[:insertion_point]
-            overline = re.search(rf"(?m)^{release_overline}$\n\Z", preceding)
-            if overline:
-                insertion_point = overline.start()
-            new_block = style_rst_block(
-                new_block,
-                unreleased_match.group("unreleased_underline"),
-                unreleased_match.group("unreleased_overline"),
-            )
         new_content = (
             content[:insertion_point].rstrip()
             + "\n\n"
@@ -494,14 +485,9 @@ def update_changelog_file(
         # For a feature release, REPLACE the entire [Unreleased] block.
         # We add a newline to the replacement to ensure there's a blank line
         # between the new block and the next version.
-        if not is_md:
-            new_block = style_rst_block(
-                new_block,
-                unreleased_match.group("unreleased_underline"),
-                unreleased_match.group("unreleased_overline"),
-            )
         replacement = new_block.strip() + "\n"
-        new_content = unreleased_block_regex.sub(replacement, content, count=1)
+        start, end = unreleased_match.span()
+        new_content = content[:start] + replacement + content[end:]
 
     # Clean up any triple newlines to ensure clean formatting
     final_content = re.sub(r"\n\n\n+", "\n\n", new_content.strip()) + "\n"

@@ -91,10 +91,10 @@ are discarded. You will be shown the final changelog block and asked to
 asked to accept it before the files are modified. On an old stable branch,
 only tags reachable from that branch determine the changelog range.
 
-**3. Resilient Error Handling** If any network operation fails (e.g.,
-creating a pull request), the tool won't crash. Instead, it will prompt
-you to **Retry**, **Skip** the step (with manual instructions), or
-**Abort**.
+**3. Resilient Error Handling** If a GitHub API operation fails (e.g.,
+creating a pull request), the tool prompts you to **Retry**, **Skip** the
+step (with manual instructions), or **Abort**. If a Git push fails during
+the alpha bump, retry it manually as described below.
 
 .. image:: https://raw.githubusercontent.com/openwisp/openwisp-utils/media/docs/releaser/error-handling.png
     :alt: Screenshot of the interactive prompt after a network error, showing Retry, Skip, and Abort options.
@@ -130,6 +130,11 @@ tuple to ``(1, 4, 0, "alpha")`` or the npm version to ``1.4.0-alpha`` and
 adds a ``1.4.0 [unreleased]`` section above the released changelog
 entries. Both alpha bumps and final npm releases update the version in
 tracked npm lockfiles without changing dependency versions.
+
+For RST changelogs, each release must be a direct subsection of the
+changelog title. The releaser uses ``docstrfmt`` to normalize legacy
+heading styles before adding notes, so sections such as Features and
+Changes stay under their release.
 
 If the Markdown changelog contains fenced code blocks, the releaser stops
 before updating it to avoid mistaking an example for a release heading.
