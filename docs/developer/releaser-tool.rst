@@ -137,35 +137,20 @@ before submission. This does not modify the changelog file.
 Resuming an Interrupted Release
 -------------------------------
 
-Run the same command again from the original checkout, even if the
-releaser left you on a release, changelog port, or alpha bump branch. The
-releaser offers to resume and shows the next unfinished step. For example,
-if it already pushed the signed tag, it can publish the GitHub release
-using the saved, reviewed notes.
+Run the releaser command again from the original checkout and choose to
+resume. The tool shows the next step and reuses the saved release notes.
+Supply your GitHub token as usual.
 
-The releaser stores a record for each repository, release branch, and
-version in ``$XDG_STATE_HOME/openwisp-releaser/`` (by default,
-``~/.local/state/openwisp-releaser/``). The record includes the checkout
-path, notes, and completed steps. Supply your GitHub token as usual;
-credentials are not stored.
+The recovery record is stored in ``$XDG_STATE_HOME/openwisp-releaser/``
+(by default, ``~/.local/state/openwisp-releaser/``), outside the checkout.
+It does not contain credentials.
 
-If the checkout or release files have changed unexpectedly, the releaser
-reports the conflict before proceeding. Restore the expected branch or
-files and run the command again. If you were interrupted during the review
-prompt, resume there to finish editing the notes. Do not independently
-edit release files while the releaser is processing them, because
-concurrent changes may be overwritten.
+If the releaser reports unexpected checkout or file changes, restore the
+expected state and run it again. Do not independently edit release files
+while the releaser is processing them, because concurrent changes may be
+overwritten.
 
-If planning the initial release edits fails before a plan is recorded, you
-can correct the changelog, version file, or npm lockfiles in the release
-branch and rerun the command. Leave other tracked files and the index
-unchanged.
-
-If planning the optional changelog port or alpha bump fails before any
-planned edits are applied, rerun the command and choose whether to retry
-or skip that optional step. After skipping, complete it manually if
-needed.
-
-When resuming after a signed tag was created but not recorded, Git must be
-able to verify the tag using the configured signing key and trust
-settings.
+If an optional changelog port or alpha bump fails before its edits are
+planned, you can retry or skip it when resuming. Complete skipped work
+manually if needed. A previously created signed tag must be verifiable
+using your configured signing key and trust settings.

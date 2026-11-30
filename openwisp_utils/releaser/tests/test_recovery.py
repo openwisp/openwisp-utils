@@ -837,3 +837,37 @@ def test_review_pins_dependency_revision(repository):
     with pytest.raises(RuntimeError, match="Files changed"):
         checkout.commit("Commit release", "Release", reviewed)
     assert git("rev-parse", "HEAD:dep") == pinned
+
+
+@pytest.mark.parametrize("content", ["not json", '{"schema": 2}', '{"schema": 1}'])
+def test_find_rejects_unreadable_state(tmp_path, content):
+    state = tmp_path / "release" / "state.json"
+    state.parent.mkdir()
+    state.write_text(content)
+    with pytest.raises(RuntimeError, match="Cannot read recovery state"):
+        recovery.Recovery.find(tmp_path, "test/repo", "main")
+
+
+def test_find_rejects_ambiguous_state(repository):
+    _, directory = repository
+    directory.mkdir()
+    first = recovery.Recovery()
+    first.start(directory, "test/repo", "main", "1.2.0")
+    second = recovery.Recovery()
+    second.start(directory, "test/repo", "main", "1.3.0")
+    with pytest.raises(RuntimeError, match="Multiple unfinished releases"):
+        recovery.Recovery.find(directory, "test/repo", "main")
+
+
+def test_start_rejects_existing_state(repository):
+    _, directory = repository
+    directory.mkdir()
+    recovery.Recovery().start(directory, "test/repo", "main", "1.2.0")
+    with pytest.raises(RuntimeError, match="Recovery state already exists"):
+        recovery.Recovery().start(directory, "test/repo", "main", "1.2.0")
+
+
+def test_run_rejects_different_pending_step():
+    state = recovery.Recovery(data={"steps": {}, "pending": {"step": "first"}})
+    with pytest.raises(RuntimeError, match="Cannot resume recorded step: first"):
+        state.run("second", lambda: pytest.fail("Unexpected step ran"))

@@ -252,3 +252,89 @@ def test_retry_rechecks_release_tag(github_client, mocker):
             "1.2.3", "Release", "Notes", reconcile=True, tag_object="expected"
         )
     assert request.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"merged": True, "merge_commit_sha": "merged"}, "merged"),
+        ({"merged": False, "state": "open"}, None),
+        ({"merged": False, "state": "closed"}, "closed"),
+        ({"head": {"sha": "other"}}, "changed"),
+        ({"base": {"ref": "other"}}, "changed"),
+    ],
+)
+def test_merged_commit_validates_pull_request(github_client, mocker, changes, expected):
+    pull = {
+        "base": {"ref": "main"},
+        "head": {"sha": "commit"},
+        "merged": False,
+        "state": "open",
+        **changes,
+    }
+    mocker.patch(
+        "openwisp_utils.releaser.github.retryable_request",
+        return_value=mock_response(json_data=pull),
+    )
+    if expected in ("closed", "changed"):
+        with pytest.raises(RuntimeError, match=expected):
+            github_client.merged_commit(
+                "https://github.com/owner/repo/pull/1", "main", "commit"
+            )
+    else:
+        assert (
+            github_client.merged_commit(
+                "https://github.com/owner/repo/pull/1", "main", "commit"
+            )
+            == expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("tag_name", "other"),
+        ("name", "other"),
+        ("body", "other"),
+        ("draft", True),
+        ("prerelease", True),
+    ],
+)
+def test_find_release_rejects_different_publication(
+    github_client, mocker, field, value
+):
+    release = {
+        "tag_name": "1.3.0",
+        "name": "Release",
+        "body": "Notes",
+        "draft": False,
+        "prerelease": False,
+    }
+    release[field] = value
+    mocker.patch(
+        "openwisp_utils.releaser.github.retryable_request",
+        return_value=mock_response(json_data=release),
+    )
+    with pytest.raises(RuntimeError, match="different release"):
+        github_client.find_release("1.3.0", "Release", "Notes")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        mock_response(404),
+        mock_response(json_data={"ref": "refs/tags/other", "object": {"type": "tag"}}),
+        mock_response(
+            json_data={"ref": "refs/tags/1.3.0", "object": {"type": "commit"}}
+        ),
+    ],
+)
+def test_tag_object_rejects_missing_or_unexpected_ref(github_client, mocker, response):
+    mocker.patch(
+        "openwisp_utils.releaser.github.retryable_request", return_value=response
+    )
+    if response.status_code == 404:
+        assert github_client.tag_object("1.3.0") is None
+    else:
+        with pytest.raises(RuntimeError, match="expected annotated tag"):
+            github_client.tag_object("1.3.0")
