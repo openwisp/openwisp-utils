@@ -56,19 +56,20 @@ The branch from which you run the tool must still exist on ``origin``. The
 releaser verifies this before generating the changelog or modifying files
 and cancels the release if the branch is missing.
 
-Configure one push destination for ``origin``. If your fetch and push URLs
-differ, the releaser checks for pushed branches and tags at the push URL.
-
 Usage
 -----
 
 Navigate to the root directory of the project you want to release and run
-the following command. Start from the release base branch with no tracked
-changes in the working tree or index.
+the following command.
 
 .. code-block:: shell
 
     python -m openwisp_utils.releaser
+
+.. note::
+
+    Start from the release base branch with no tracked changes in the
+    working tree or index.
 
 The Interactive Workflow
 ------------------------
@@ -138,27 +139,12 @@ before submission. This does not modify the changelog file.
 Resuming an Interrupted Release
 -------------------------------
 
-Run the releaser command again from the original checkout and choose to
-resume. The tool shows the next step and reuses the saved release notes.
-Supply your GitHub token as usual.
+The releaser can resume interrupted operations using data stored in
+``$XDG_STATE_HOME/openwisp-releaser/`` (by default,
+``~/.local/state/openwisp-releaser/``).
 
-To start from scratch instead, select no at the resume prompt. If a pull
-request is already open, continuing is recommended. Review any existing
-branches, pull requests, and tags before restarting, and remove them if
-needed. Start from the release base branch. If you removed the release
-branch before reviewing the release and it was never pushed, the tool
-starts again automatically.
+To start over, select no at the resume prompt. You may need to remove
+existing branches, pull requests, and tags yourself.
 
-The recovery record is stored in ``$XDG_STATE_HOME/openwisp-releaser/``
-(by default, ``~/.local/state/openwisp-releaser/``), outside the checkout.
-It does not contain credentials.
-
-If the releaser reports unexpected checkout or file changes, restore the
-expected state and run it again. Do not independently edit release files
-while the releaser is processing them, because concurrent changes may be
-overwritten.
-
-If an optional changelog port or alpha bump fails before its edits are
-planned, you can retry or skip it when resuming. Complete skipped work
-manually if needed. A previously created signed tag must be verifiable
-using your configured signing key and trust settings.
+Do not edit release files while the releaser is processing them, because
+concurrent changes may be overwritten.

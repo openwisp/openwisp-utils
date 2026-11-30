@@ -1076,3 +1076,65 @@ def test_fetch_branch_ignores_concurrent_fetch_head_change(repository, mocker):
 
     mocker.patch.object(recovery, "_output", side_effect=concurrent_fetch)
     assert recovery.ReleaseCheckout.fetch_branch("main") == main_tip
+
+
+def test_origin_fingerprint_ignores_url_credentials(mocker):
+    output = mocker.patch.object(recovery, "_output")
+    push_url = mocker.patch.object(recovery, "_push_url")
+    for first, second in (
+        ("https://first:secret@example.com/repo", "https://second@example.com/repo"),
+        ("first@example.com:repo", "second@example.com:repo"),
+    ):
+        output.return_value = first
+        push_url.return_value = first
+        fingerprint = recovery._origin()
+        output.return_value = second
+        push_url.return_value = second
+        assert recovery._origin() == fingerprint
+        push_url.return_value = second + "-different"
+        assert recovery._origin() != fingerprint
+
+
+def test_checkout_rejects_unfinished_git_operation(repository):
+    marker = Path(git("rev-parse", "--git-path", "CHERRY_PICK_HEAD"))
+    marker.write_text(git("rev-parse", "HEAD") + "\n")
+    with pytest.raises(RuntimeError, match="Finish the in-progress Git operation"):
+        recovery.ReleaseCheckout.position()
+
+
+def test_tracked_file_rejects_untracked_and_symlink(repository):
+    Path("untracked").write_text("local")
+    Path("link").symlink_to("package.json")
+    for name, message in (
+        ("untracked", "must be tracked by Git"),
+        ("link", "must be a regular file"),
+    ):
+        with pytest.raises(RuntimeError, match=message):
+            recovery.ReleaseCheckout.tracked_file(name)
+
+
+def test_skip_optional_rejects_moved_branch_or_missing_base(repository, mocker):
+    state = recovery.Recovery()
+    state.data.update(
+        {
+            "base": "main",
+            "pending": {"step": "Apply alpha bump edits"},
+            "steps": {"Create the alpha bump branch": ["alpha", "expected"]},
+        }
+    )
+    state.confirm_resume = True
+    mocker.patch.object(state, "offer_resume")
+    mocker.patch.object(
+        recovery.questionary,
+        "select",
+        return_value=mocker.Mock(ask=lambda: "Skip the optional step"),
+    )
+    checkout = mocker.Mock()
+    checkout.position.return_value = ["alpha", "different"]
+    with pytest.raises(RuntimeError, match="Expected optional branch"):
+        state.skip_optional(checkout)
+    checkout.position.return_value = ["alpha", "expected"]
+    checkout.local_ref.return_value = None
+    with pytest.raises(RuntimeError, match="Release base 'main' is missing"):
+        state.skip_optional(checkout)
+    assert state.data["pending"]["step"] == "Apply alpha bump edits"
