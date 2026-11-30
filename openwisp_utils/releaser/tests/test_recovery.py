@@ -1059,3 +1059,20 @@ def test_find_reports_incomplete_matching_state(repository, missing):
     state._save()
     with pytest.raises(RuntimeError, match="Cannot read recovery state"):
         recovery.Recovery.find(directory, state.data["repo"], "main")
+
+
+def test_fetch_branch_ignores_concurrent_fetch_head_change(repository, mocker):
+    main_tip = git("rev-parse", "HEAD")
+    git("checkout", "-b", "other")
+    git("commit", "--allow-empty", "-m", "Other branch")
+    git("push", "origin", "other")
+    git("checkout", "main")
+    output = recovery._output
+
+    def concurrent_fetch(*args, **kwargs):
+        if args == ("rev-parse", "FETCH_HEAD"):
+            git("fetch", "origin", "other")
+        return output(*args, **kwargs)
+
+    mocker.patch.object(recovery, "_output", side_effect=concurrent_fetch)
+    assert recovery.ReleaseCheckout.fetch_branch("main") == main_tip

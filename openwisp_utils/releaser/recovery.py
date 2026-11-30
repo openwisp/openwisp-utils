@@ -584,12 +584,18 @@ class ReleaseCheckout:
     @staticmethod
     def fetch_branch(branch, *, from_push_destination=False, tags=False):
         ref = f"refs/heads/{branch}"
+        temporary_ref = f"refs/openwisp-releaser/{uuid4().hex}"
+        refspec = f"{ref}:{temporary_ref}"
         option = "--tags" if tags else "--no-tags"
-        if from_push_destination:
-            _read_push_destination("fetch", option, ref=ref)
-        else:
-            git("fetch", option, "origin", ref)
-        return _output("rev-parse", "FETCH_HEAD")
+        # Other fetches may replace FETCH_HEAD before this process reads it.
+        try:
+            if from_push_destination:
+                _read_push_destination("fetch", option, ref=refspec)
+            else:
+                git("fetch", option, "origin", refspec)
+            return _output("rev-parse", temporary_ref)
+        finally:
+            git("update-ref", "-d", temporary_ref)
 
     @staticmethod
     def is_ancestor(commit, tip):
