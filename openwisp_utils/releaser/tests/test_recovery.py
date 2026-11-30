@@ -1070,7 +1070,9 @@ def test_fetch_branch_ignores_concurrent_fetch_head_change(repository, mocker):
     output = recovery._output
 
     def concurrent_fetch(*args, **kwargs):
-        if args == ("rev-parse", "FETCH_HEAD"):
+        if args[0] == "rev-parse" and (
+            args[1] == "FETCH_HEAD" or args[1].startswith("refs/openwisp-releaser/")
+        ):
             git("fetch", "origin", "other")
         return output(*args, **kwargs)
 
@@ -1138,3 +1140,50 @@ def test_skip_optional_rejects_moved_branch_or_missing_base(repository, mocker):
     with pytest.raises(RuntimeError, match="Release base 'main' is missing"):
         state.skip_optional(checkout)
     assert state.data["pending"]["step"] == "Apply alpha bump edits"
+
+
+def test_review_can_retry_after_invalid_notes(repository, mocker):
+    state = recovery.Recovery()
+    mocker.patch.object(state, "_save")
+    checkout = recovery.ReleaseCheckout(state)
+    notes = mocker.Mock(side_effect=[RuntimeError("Invalid heading"), "Notes"])
+    with pytest.raises(RuntimeError, match="Invalid heading"):
+        checkout.review("Review", "CHANGES.md", lambda: None, lambda _: None, notes)
+    assert state.data["pending"] == {"step": "Review"}
+    result, _ = checkout.review(
+        "Review", "CHANGES.md", lambda: None, lambda _: None, notes
+    )
+    assert result == "Notes"
+
+
+def test_sync_branch_rejects_non_fast_forward_and_missing_release(repository, mocker):
+    state = recovery.Recovery()
+    mocker.patch.object(state, "_save")
+    checkout = recovery.ReleaseCheckout(state)
+    original = git("rev-parse", "HEAD")
+    git("checkout", "-b", "other")
+    git("commit", "--allow-empty", "-m", "Other branch")
+    other = git("rev-parse", "HEAD")
+    git("checkout", "main")
+    git("commit", "--allow-empty", "-m", "Main branch")
+    checkout.recovery.data["position"] = checkout.position()
+    with pytest.raises(RuntimeError, match="cannot fast-forward"):
+        checkout.sync_branch("Sync", "main", target=other)
+    state.data["pending"] = None
+    with pytest.raises(RuntimeError, match="does not contain the merged release"):
+        checkout.sync_branch(
+            "Sync", "main", target=git("rev-parse", "HEAD"), contains=other
+        )
+    assert checkout.position()[1] != original
+
+
+def test_push_ref_rejects_existing_different_remote(repository, mocker):
+    state = recovery.Recovery()
+    mocker.patch.object(state, "_save")
+    checkout = recovery.ReleaseCheckout(state)
+    old = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-m", "Local change")
+    checkout.recovery.data["position"] = checkout.position()
+    with pytest.raises(RuntimeError, match="Origin already has a different"):
+        checkout.push("Push", "refs/heads/main", git("rev-parse", "HEAD"))
+    assert git("ls-remote", "origin", "refs/heads/main").split()[0] == old
