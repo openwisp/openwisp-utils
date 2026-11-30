@@ -735,3 +735,16 @@ def test_reject_shared_state_directory(tmp_path):
     with pytest.raises(RuntimeError, match="owned by the current user"):
         with recovery.Recovery.lock(directory, "test/repo"):
             pass
+
+
+def test_scratch_disables_hooks(repository, tmp_path, monkeypatch):
+    settings = tmp_path / "global-config"
+    settings.write_text("[core]\n\thooksPath = .githooks\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    git("config", "--local", "core.hooksPath", "/dev/null")
+    checkout = recovery.ReleaseCheckout(recovery.Recovery())
+
+    def check_policy():
+        assert git("config", "--get", "core.hooksPath") == "/dev/null"
+
+    checkout.edit("Check hook policy", check_policy)
