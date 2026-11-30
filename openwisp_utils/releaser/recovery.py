@@ -192,6 +192,19 @@ class Recovery:
             raise RuntimeError("Multiple unfinished releases match this checkout.")
         if matches:
             state = matches[0]
+            for key in (
+                "version",
+                "config",
+                "approved_block",
+                "date",
+                "tag_date",
+                "steps",
+                "pending",
+            ):
+                if key not in state.data:
+                    raise RuntimeError(
+                        f"Cannot read recovery state at {state.path}: missing {key}"
+                    )
             if (
                 state.data["repo"] != repo
                 or state.data["checkout"] != str(Path.cwd())

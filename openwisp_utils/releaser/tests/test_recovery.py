@@ -1036,3 +1036,26 @@ def test_push_destination_does_not_apply_url_rewrite_twice(repository):
     assert recovery.ReleaseCheckout.remote_ref("refs/heads/main") == git(
         "rev-parse", "HEAD"
     )
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["version", "config", "approved_block", "date", "tag_date", "steps", "pending"],
+)
+def test_find_reports_incomplete_matching_state(repository, missing):
+    _, directory = repository
+    state = recovery.Recovery()
+    state.start(
+        directory,
+        release.get_origin_repo().lower(),
+        "main",
+        "1.3.0",
+        config={},
+        approved_block="Notes",
+        date="2025-08-11",
+        tag_date="2025-08-11",
+    )
+    del state.data[missing]
+    state._save()
+    with pytest.raises(RuntimeError, match="Cannot read recovery state"):
+        recovery.Recovery.find(directory, state.data["repo"], "main")
