@@ -444,6 +444,8 @@ def _continue_release(state, gh):
                 raise RuntimeError(
                     f"GitHub release '{new_version}' has not been published."
                 )
+            if gh.tag_object(new_version) != tag_object:
+                raise RuntimeError(f"Tag '{new_version}' changed before publishing.")
             return url
 
     url = state.run("Publish the GitHub release", publish)

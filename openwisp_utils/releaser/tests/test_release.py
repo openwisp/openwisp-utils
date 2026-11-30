@@ -690,3 +690,13 @@ def test_missing_tag_after_lookup_does_not_publish(mock_all):
     with pytest.raises(RuntimeError, match="Tag .* changed"):
         run_release()
     gh.create_release.assert_not_called()
+
+
+@pytest.mark.parametrize("tag", [None, SkipSignal])
+def test_manual_release_requires_verified_tag(mock_all, tag):
+    gh = mock_all["GitHub"].return_value
+    gh.create_release.side_effect = SkipSignal
+    gh.find_release.side_effect = [None, "http://release.url/1"]
+    gh.tag_object.side_effect = ["tag-object", tag]
+    with pytest.raises((RuntimeError, SkipSignal)):
+        run_release()
