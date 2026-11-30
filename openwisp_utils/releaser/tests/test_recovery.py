@@ -839,7 +839,17 @@ def test_review_pins_dependency_revision(repository):
     assert git("rev-parse", "HEAD:dep") == pinned
 
 
-@pytest.mark.parametrize("content", ["not json", '{"schema": 2}', '{"schema": 1}'])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        '{"schema": 2}',
+        '{"schema": 1}',
+        '{"schema": 1, "complete": false, "checkout": "elsewhere", '
+        '"repo": "test/repo", "base": "main"}',
+    ],
+)
 def test_find_rejects_unreadable_state(tmp_path, content):
     state = tmp_path / "release" / "state.json"
     state.parent.mkdir()
@@ -871,3 +881,120 @@ def test_run_rejects_different_pending_step():
     state = recovery.Recovery(data={"steps": {}, "pending": {"step": "first"}})
     with pytest.raises(RuntimeError, match="Cannot resume recorded step: first"):
         state.run("second", lambda: pytest.fail("Unexpected step ran"))
+
+
+def test_release_with_implicit_required_filter(repository):
+    git("config", "filter.release-test.clean", "base64")
+    git("config", "filter.release-test.smudge", "base64 -d")
+    with Path(".git/config").open("a") as config:
+        config.write('\n[filter "release-test"]\n\trequired\n')
+    Path(".gitattributes").write_text("package.json filter=release-test\n")
+    git("add", ".gitattributes")
+    git("add", "--renormalize", "package.json")
+    git("commit", "-m", "Use required filter")
+    git("push", "origin", "main")
+    with patch.object(
+        recovery.ReleaseCheckout, "review", side_effect=KeyboardInterrupt
+    ):
+        with pytest.raises(KeyboardInterrupt):
+            release.main()
+
+
+def test_declining_resume_starts_fresh_without_deleting_resources(repository, mocker):
+    gh, state_root = repository
+    directory = state_root / "openwisp-releaser"
+    state = recovery.Recovery()
+    state.start(
+        directory,
+        release.get_origin_repo().lower(),
+        "main",
+        "1.3.0",
+        config={},
+        approved_block="Reviewed notes",
+        date="2025-08-11",
+        tag_date="2025-08-11",
+    )
+    state.data["pending"] = {"step": "Open the release pull request"}
+    state._save()
+    gh.prs["release/1.3.0", "main"] = "https://github.com/test/repo/pull/1"
+    git("branch", "release/1.3.0")
+    confirm = mocker.patch.object(release.questionary, "confirm")
+    confirm.return_value.ask.return_value = False
+    start = mocker.patch.object(
+        release, "_start_release", side_effect=KeyboardInterrupt
+    )
+    with pytest.raises(KeyboardInterrupt):
+        release.main()
+    start.assert_called_once()
+    assert gh.prs["release/1.3.0", "main"].endswith("/1")
+    assert git("branch", "--list", "release/1.3.0")
+    assert not state.path.exists()
+    assert list(state.path.parent.glob("state.*.json"))
+    assert "start from scratch" in confirm.call_args.args[0].lower()
+
+
+def test_restart_requires_release_base_without_discarding_state(repository, mocker):
+    _, state_root = repository
+    state = recovery.Recovery()
+    state.start(
+        state_root / "openwisp-releaser",
+        release.get_origin_repo().lower(),
+        "main",
+        "1.3.0",
+        config={},
+        approved_block="Notes",
+        date="2025-08-11",
+        tag_date="2025-08-11",
+    )
+    git("checkout", "-b", "release/1.3.0")
+    mocker.patch.object(
+        release.questionary, "confirm"
+    ).return_value.ask.return_value = False
+    with pytest.raises(RuntimeError, match="Check out the release base 'main'"):
+        release.main()
+    assert state.path.exists()
+    assert not list(state.path.parent.glob("state.*.json"))
+
+
+def test_deleted_pre_review_branch_starts_again(repository, mocker):
+    _, state_root = repository
+    state = recovery.Recovery()
+    state.start(
+        state_root / "openwisp-releaser",
+        release.get_origin_repo().lower(),
+        "main",
+        "1.3.0",
+        config={},
+        approved_block="Old notes",
+        date="2025-08-11",
+        tag_date="2025-08-11",
+    )
+    state.data["steps"]["Create the release branch"] = [
+        "release/1.3.0",
+        git("rev-parse", "HEAD"),
+    ]
+    state.data["pending"] = {"step": "Review and save the release notes"}
+    state._save()
+    confirm = mocker.patch.object(release.questionary, "confirm")
+    start = mocker.patch.object(
+        release, "_start_release", side_effect=KeyboardInterrupt
+    )
+    with pytest.raises(KeyboardInterrupt):
+        release.main()
+    start.assert_called_once()
+    confirm.assert_not_called()
+    assert not state.path.exists()
+    assert list(state.path.parent.glob("state.*.json"))
+
+
+def test_deleted_local_branch_with_remote_copy_does_not_restart(repository):
+    git("push", "origin", "HEAD:refs/heads/release/1.3.0")
+    state = recovery.Recovery()
+    state.data.update(
+        base="main",
+        pending={"step": "Review and save the release notes"},
+        steps={
+            "Create the release branch": ["release/1.3.0", git("rev-parse", "HEAD")]
+        },
+    )
+    assert not state.discarded_before_review(recovery.ReleaseCheckout(state))

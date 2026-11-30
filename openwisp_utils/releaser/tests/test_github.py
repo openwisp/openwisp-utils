@@ -235,23 +235,25 @@ def test_tag_object_lookup(github_client, mocker):
     assert request.call_args.kwargs["url"].endswith("/git/ref/tags/1.3.0")
 
 
-def test_retry_rechecks_release_tag(github_client, mocker):
+def test_retry_rechecks_release_tag(github_client, mocker, capsys):
     mocker.patch.object(github_client, "tag_object", return_value=None)
     mocker.patch.object(github_client, "_find_release", return_value=None)
     request = mocker.patch(
         "openwisp_utils.releaser.utils.requests.request",
         side_effect=[
-            requests.Timeout(),
+            requests.Timeout("Request timed out"),
             mock_response(json_data={"html_url": "example"}),
         ],
     )
     select = mocker.patch("openwisp_utils.releaser.utils.questionary.select")
+    mocker.patch("openwisp_utils.releaser.utils.time.sleep")
     select.return_value.ask.return_value = "Retry"
     with pytest.raises(RuntimeError, match="changed"):
         github_client.create_release(
             "1.2.3", "Release", "Notes", reconcile=True, tag_object="expected"
         )
     assert request.call_count == 1
+    assert "Request timed out" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

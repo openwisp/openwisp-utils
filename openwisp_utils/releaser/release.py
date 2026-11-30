@@ -182,9 +182,24 @@ def main():
         original_branch = get_current_branch()
         state = Recovery.find(directory, repo, original_branch)
         if state.release:
+            if state.discarded_before_review(ReleaseCheckout(state)):
+                print("The unfinished release branch was removed. Starting again.")
+                state.restart()
+                state = Recovery()
+        if state.release:
+            pending = state.data["pending"]
+            next_step = pending["step"] if pending else "Continue the release"
+            if not state.offer_resume(next_step):
+                if original_branch != state.release.base:
+                    raise RuntimeError(
+                        f"Check out the release base '{state.release.base}' "
+                        "and run the releaser again to start from scratch."
+                    )
+                state.restart()
+                state = Recovery()
+        if state.release:
             checkout = ReleaseCheckout(state)
-            state.skip_optional(checkout)
-            state.offer_pending_step()
+            state.skip_optional(checkout, resumed=True)
             _, gh = check_prerequisites(state.release.config)
         else:
             config, gh = check_prerequisites()

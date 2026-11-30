@@ -166,8 +166,13 @@ class Recovery:
         for path in directory.glob("*/state.json"):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("recovery state must be an object")
                 if data["schema"] != 1:
                     raise ValueError("unsupported recovery state format")
+                for key in ("complete", "checkout", "repo", "base", "origin"):
+                    if key not in data:
+                        raise ValueError(f"missing {key}")
                 if not data["complete"] and (
                     data["checkout"] == str(Path.cwd())
                     or (data["repo"], data["base"]) == (repo, branch)
@@ -219,20 +224,57 @@ class Recovery:
             content = json.dumps(self.data, ensure_ascii=True, indent=2) + "\n"
             _replace_file(self.path, content.encode(), 0o600)
 
-    def _offer_resume(self, next_step):
+    def offer_resume(self, next_step):
         if self.confirm_resume:
             print(
                 f"Unfinished release {self.data['version']} on '{self.data['base']}'."
             )
             print(f"Next step: {next_step}.")
-            if not questionary.confirm("Resume this release?", default=True).ask():
-                raise SystemExit(0)
+            print(
+                "If a pull request is already open, continuing is recommended. "
+                "Before starting from scratch, review any existing branches, "
+                "pull requests, and tags and remove them if needed."
+            )
+            answer = questionary.confirm(
+                "Resume this release? Select no to start from scratch.",
+                default=True,
+            ).ask()
+            if answer is None:
+                raise KeyboardInterrupt
+            if not answer:
+                return False
             self.confirm_resume = False
+        return True
+
+    def restart(self):
+        # Keep the old journal for reference without finding it as an active release.
+        archived = self.path.with_name(f"state.{uuid4().hex}.json")
+        os.replace(self.path, archived)
+        _sync_directory(archived.parent)
+        print(f"Previous recovery record saved at {archived}.")
+
+    def discarded_before_review(self, checkout):
+        pending = self.data["pending"]
+        branch = self.data["steps"].get("Create the release branch")
+        if (
+            not pending
+            or pending["step"] != "Review and save the release notes"
+            or not branch
+            or "Push the release branch" in self.data["steps"]
+            or "Open the release pull request" in self.data["steps"]
+            or checkout.position()[0] != self.data["base"]
+        ):
+            return False
+        ref = f"refs/heads/{branch[0]}"
+        if checkout.local_ref(ref) or checkout.remote_ref(ref):
+            return False
+        checkout.require_clean()
+        return True
 
     def offer_pending_step(self):
         pending = self.data["pending"]
         if pending:
-            self._offer_resume(pending["step"])
+            self.offer_resume(pending["step"])
 
     def run(self, step, action):
         # Step names also identify saved checkpoints in schema version 1.
@@ -241,7 +283,7 @@ class Recovery:
         pending = self.data["pending"]
         if pending and pending["step"] != step:
             raise RuntimeError(f"Cannot resume recorded step: {pending['step']}.")
-        self._offer_resume(step)
+        self.offer_resume(step)
         if not pending:
             self.data["pending"] = {"step": step}
             self._save()
@@ -262,11 +304,11 @@ class Recovery:
         return pending["intent"]
 
     def finish(self):
-        self._offer_resume("Mark the release complete")
+        self.offer_resume("Mark the release complete")
         self.data["complete"] = True
         self._save()
 
-    def skip_optional(self, checkout):
+    def skip_optional(self, checkout, *, resumed=False):
         pending = self.data["pending"]
         steps = {
             "Apply alpha bump edits": ("Create the alpha bump branch", "alpha"),
@@ -278,7 +320,11 @@ class Recovery:
             "Check out the changelog port destination": (None, "port"),
             "Update the changelog port destination": (None, "port"),
         }
-        if not self.confirm_resume or not pending or pending["step"] not in steps:
+        if (
+            not (self.confirm_resume or resumed)
+            or not pending
+            or pending["step"] not in steps
+        ):
             return
         branch_step, label = steps[pending["step"]]
         moves = {
@@ -291,7 +337,7 @@ class Recovery:
             branch_step is not None and branch_step not in self.data["steps"]
         ):
             return
-        self._offer_resume(pending["step"])
+        self.offer_resume(pending["step"])
         choice = questionary.select(
             f"The optional {label} step was interrupted. What would you like to do?",
             choices=["Resume the optional step", "Skip the optional step"],
@@ -609,7 +655,9 @@ class ReleaseCheckout:
                 if filters.returncode not in (0, 1):
                     filters.check_returncode()
                 for entry in filter(None, filters.stdout.split("\0")):
-                    key, value = entry.split("\n", 1)
+                    key, separator, value = entry.partition("\n")
+                    if not separator:
+                        value = "true"
                     git("config", "--add", key, value, cwd=scratch)
                 attributes_file = git(
                     "config", "--path", "--get", "core.attributesFile", check=False

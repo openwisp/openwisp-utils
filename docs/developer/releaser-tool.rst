@@ -96,11 +96,12 @@ modifies any files. On an old stable branch, only tags reachable from that
 branch determine the changelog range.
 
 If your Markdown changelog contains fenced code, remove the fences or
-replace the examples with indented code blocks on the release base before
-running the releaser. You can restore the original examples during file
-review. If fenced code blocks the alpha bump, open a pull request with the
-version, changelog, and any npm lockfile updates. Port release notes
-manually if the destination changelog contains fenced code.
+replace the examples with indented code blocks and commit the change on
+the release base before running the releaser. You can restore the original
+examples during file review. If fenced code blocks the alpha bump, open a
+pull request with the version, changelog, and any npm lockfile updates.
+Port release notes manually if the destination changelog contains fenced
+code.
 
 **3. Resilient Error Handling** If creating a pull request or publishing a
 GitHub release fails, the tool prompts you to **Retry**, **Skip** the step
@@ -140,6 +141,13 @@ Resuming an Interrupted Release
 Run the releaser command again from the original checkout and choose to
 resume. The tool shows the next step and reuses the saved release notes.
 Supply your GitHub token as usual.
+
+To start from scratch instead, select no at the resume prompt. If a pull
+request is already open, continuing is recommended. Review any existing
+branches, pull requests, and tags before restarting, and remove them if
+needed. Start from the release base branch. If you removed the release
+branch before reviewing the release and it was never pushed, the tool
+starts again automatically.
 
 The recovery record is stored in ``$XDG_STATE_HOME/openwisp-releaser/``
 (by default, ``~/.local/state/openwisp-releaser/``), outside the checkout.
