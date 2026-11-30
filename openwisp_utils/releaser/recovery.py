@@ -593,8 +593,9 @@ class ReleaseCheckout:
             scratch = Path(scratch).resolve()
             with _scratch_git_environment():
                 git("clone", "--quiet", "--shared", "--no-checkout", str(root), scratch)
-                # Planning must not run hooks that the real checkout has disabled.
+                # Planning must not run hooks or monitors disabled in the real checkout.
                 git("config", "core.hooksPath", "/dev/null", cwd=scratch)
+                git("config", "core.fsmonitor", "false", cwd=scratch)
                 # Conditional includes may apply to the original checkout only.
                 filters = git(
                     "config",

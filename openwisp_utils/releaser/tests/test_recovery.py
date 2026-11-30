@@ -748,3 +748,16 @@ def test_scratch_disables_hooks(repository, tmp_path, monkeypatch):
         assert git("config", "--get", "core.hooksPath") == "/dev/null"
 
     checkout.edit("Check hook policy", check_policy)
+
+
+def test_scratch_disables_external_fsmonitor(repository, tmp_path, monkeypatch):
+    settings = tmp_path / "global-config"
+    settings.write_text("[core]\n\tfsmonitor = ./tools/repo-monitor\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    git("config", "--local", "core.fsmonitor", "false")
+    checkout = recovery.ReleaseCheckout(recovery.Recovery())
+
+    def check_policy():
+        assert git("config", "--get", "core.fsmonitor") == "false"
+
+    checkout.edit("Check monitor policy", check_policy)
