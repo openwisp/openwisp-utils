@@ -1023,3 +1023,16 @@ def test_tag_returns_verified_object_when_ref_moves(repository, mocker):
     assert checkout.tag("Sign tag", "1.3.0", "Version 1.3.0", target) == original
     with pytest.raises(RuntimeError, match="changed before pushing"):
         checkout.push("Push tag", "refs/tags/1.3.0", original)
+
+
+def test_push_destination_does_not_apply_url_rewrite_twice(repository):
+    parent = Path.cwd().parent
+    mirror = parent / "mirror"
+    mirror.mkdir()
+    git("init", "--bare", str(mirror / "origin.git"))
+    git("config", f"url.{parent}/.insteadOf", "release-write:")
+    git("config", f"url.{mirror}/.insteadOf", f"{parent}/")
+    git("remote", "set-url", "--push", "origin", "release-write:origin.git")
+    assert recovery.ReleaseCheckout.remote_ref("refs/heads/main") == git(
+        "rev-parse", "HEAD"
+    )

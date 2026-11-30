@@ -119,13 +119,19 @@ def _read_push_destination(command, *options, ref):
     # alias to read the push URL without exposing credentials in arguments.
     remote = f"openwisp-releaser-{uuid4().hex}"
     variable = "OPENWISP_RELEASER_PUSH_URL"
+    resolved = _push_url()
+    raw = git("config", "--get", "remote.origin.pushurl", check=False)
+    if raw.returncode not in (0, 1):
+        raw.check_returncode()
+    # An explicit push URL must be rewritten only once, when Git uses the alias.
+    destination = raw.stdout.rstrip("\n") if raw.returncode == 0 else resolved
     return _output(
         f"--config-env=remote.{remote}.url={variable}",
         command,
         *options,
         remote,
         ref,
-        env={**os.environ, variable: _push_url()},
+        env={**os.environ, variable: destination},
     )
 
 
