@@ -17,7 +17,9 @@ def test_feature_release_flow_markdown(mock_all, mocker):
     mock_config["changelog_path"] = "CHANGES.md"
     mock_config["changelog_format"] = "md"
 
-    mock_all["get_release_block_from_file"].return_value = None
+    mock_all["get_release_block_from_file"].return_value = (
+        "## Version 1.3.0 [2025-08-11]\n\n## Reviewed Markdown Changelog"
+    )
 
     mocker.patch(
         "openwisp_utils.releaser.release.rst_to_markdown",
@@ -30,7 +32,7 @@ def test_feature_release_flow_markdown(mock_all, mocker):
     mock_all["format_file"].assert_not_called()
 
     release_call_args = mock_gh.create_release.call_args.args
-    assert "## Markdown Changelog" in release_call_args[2]
+    assert "## Reviewed Markdown Changelog" in release_call_args[2]
 
 
 @pytest.mark.parametrize(
@@ -70,12 +72,12 @@ def test_release_body_is_normalized(
     )
     changelog = MagicMock()
     changelog.attach_mock(mock_all["format_file"], "format_file")
+    changelog.attach_mock(mock_all["format_review"], "format_review")
     changelog.attach_mock(mock_all["get_release_block_from_file"], "read_notes")
     run_release()
     if changelog_format == "rst":
         assert [call[0] for call in changelog.mock_calls] == [
-            "format_file",
-            "format_file",
+            "format_review",
             "read_notes",
         ]
     expected_body = "# Features\n\n- A wrapped\n  item."
@@ -157,9 +159,7 @@ def test_main_aborts_when_remote_base_branch_is_missing(mock_all, mocker):
 
 def test_bugfix_flow_skip_porting(mock_all):
     """Tests a full bugfix release but declines the final changelog porting step."""
-    mock_all["_git_command_map"][
-        ("git", "rev-parse", "--abbrev-ref", "HEAD")
-    ].stdout = "1.1.x"
+    mock_all["current_branch"].return_value = "1.1.x"
     mock_all["questionary_confirm"].return_value.ask.side_effect = [
         True,  # Use suggested version
         True,  # Accept changelog block
@@ -222,44 +222,44 @@ def test_check_prerequisites_success(mocker):
 def test_main_flow_pr_merge_wait(mock_all):
     """Tests the `while` loop that waits for a PR to be merged."""
     mock_gh_instance = mock_all["GitHub"].return_value
-    mock_gh_instance.is_pr_merged.side_effect = [False, True]
+    mock_gh_instance.merged_commit.side_effect = [None, "merge-commit"]
     run_release()
     mock_all["time"].assert_called_once_with(20)
-    assert mock_gh_instance.is_pr_merged.call_count == 2
+    assert mock_gh_instance.merged_commit.call_count == 2
 
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")
 @patch("openwisp_utils.releaser.release.format_file_with_docstrfmt")
-@patch("openwisp_utils.releaser.release.subprocess.run")
 @patch("openwisp_utils.releaser.release.branch_exists")
 @patch("openwisp_utils.releaser.release.questionary")
 def test_port_changelog_to_main_flow(
     mock_questionary,
     mock_branch_exists,
-    mock_subprocess,
     mock_format_file,
     mock_update_changelog,
+    mock_checkout,
 ):
     """Tests the changelog porting process for RST files."""
     mock_gh = MagicMock()
+    mock_gh.find_pr.return_value = None
     mock_config_rst = {"changelog_path": "CHANGES.rst"}
     # Both branches exist: user is asked
     mock_branch_exists.return_value = True
     mock_questionary.select.return_value.ask.return_value = "main"
     port_changelog_to_main(mock_gh, mock_config_rst, "1.1.1", "- fix", "1.1.x")
     mock_gh.create_pr.assert_called_once()
-    mock_format_file.assert_called_once_with("CHANGES.rst")
+    mock_format_file.assert_called_once_with("CHANGES.rst", interactive=False)
 
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")
 @patch("openwisp_utils.releaser.release.format_file_with_docstrfmt")
-@patch("openwisp_utils.releaser.release.subprocess.run")
 @patch("openwisp_utils.releaser.release.branch_exists")
 def test_port_changelog_only_master_exists(
-    mock_branch_exists, mock_subprocess, mock_format_file, mock_update_changelog
+    mock_branch_exists, mock_format_file, mock_update_changelog, mock_checkout
 ):
     """`master` is auto-selected when `main` does not exist locally."""
     mock_gh = MagicMock()
+    mock_gh.find_pr.return_value = None
     mock_config = {"changelog_path": "CHANGES.rst"}
     # Simulate: main=False, master=True
     mock_branch_exists.side_effect = lambda name: name == "master"
@@ -271,13 +271,13 @@ def test_port_changelog_only_master_exists(
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")
 @patch("openwisp_utils.releaser.release.format_file_with_docstrfmt")
-@patch("openwisp_utils.releaser.release.subprocess.run")
 @patch("openwisp_utils.releaser.release.branch_exists")
 def test_port_changelog_only_main_exists(
-    mock_branch_exists, mock_subprocess, mock_format_file, mock_update_changelog
+    mock_branch_exists, mock_format_file, mock_update_changelog, mock_checkout
 ):
     """`main` is auto-selected when it exists and `master` does not."""
     mock_gh = MagicMock()
+    mock_gh.find_pr.return_value = None
     mock_config = {"changelog_path": "CHANGES.rst"}
     # Simulate: main=True, master=False
     mock_branch_exists.side_effect = lambda name: name == "main"
@@ -289,18 +289,18 @@ def test_port_changelog_only_main_exists(
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")
 @patch("openwisp_utils.releaser.release.format_file_with_docstrfmt")
-@patch("openwisp_utils.releaser.release.subprocess.run")
 @patch("openwisp_utils.releaser.release.branch_exists")
 @patch("openwisp_utils.releaser.release.questionary")
 def test_port_changelog_both_branches_prompts_user(
     mock_questionary,
     mock_branch_exists,
-    mock_subprocess,
     mock_format_file,
     mock_update_changelog,
+    mock_checkout,
 ):
     """User is prompted to choose when both `main` and `master` exist."""
     mock_gh = MagicMock()
+    mock_gh.find_pr.return_value = None
     mock_config = {"changelog_path": "CHANGES.rst"}
     # Both branches exist
     mock_branch_exists.return_value = True
@@ -313,10 +313,9 @@ def test_port_changelog_both_branches_prompts_user(
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")
 @patch("openwisp_utils.releaser.release.format_file_with_docstrfmt")
-@patch("openwisp_utils.releaser.release.subprocess.run")
 @patch("openwisp_utils.releaser.release.branch_exists")
 def test_port_changelog_neither_branch_exists(
-    mock_branch_exists, mock_subprocess, mock_format_file, mock_update_changelog
+    mock_branch_exists, mock_format_file, mock_update_changelog, mock_checkout
 ):
     """Porting is skipped with a message if neither branch exists."""
     mock_gh = MagicMock()
@@ -332,15 +331,14 @@ def test_port_changelog_neither_branch_exists(
 
 @patch("openwisp_utils.releaser.release.update_changelog_file")
 @patch("openwisp_utils.releaser.release.format_file_with_docstrfmt")
-@patch("openwisp_utils.releaser.release.subprocess.run")
 @patch("openwisp_utils.releaser.release.branch_exists")
 @patch("openwisp_utils.releaser.release.questionary")
 def test_port_changelog_cancelled(
     mock_questionary,
     mock_branch_exists,
-    mock_subprocess,
     mock_format_file,
     mock_update_changelog,
+    mock_checkout,
 ):
     """Porting is cancelled if user doesn't select a branch."""
     mock_gh = MagicMock()
@@ -349,16 +347,15 @@ def test_port_changelog_cancelled(
     mock_branch_exists.return_value = True
     # User cancels (Ctrl+C or Esc)
     mock_questionary.select.return_value.ask.return_value = None
-    port_changelog_to_main(mock_gh, mock_config, "1.1.1", "- fix", "1.1.x")
+    with pytest.raises(KeyboardInterrupt):
+        port_changelog_to_main(mock_gh, mock_config, "1.1.1", "- fix", "1.1.x")
     # Verify no PR was created
     mock_gh.create_pr.assert_not_called()
 
 
 def test_main_bugfix_flow_with_porting(mock_all, mocker):
     """Tests the main release flow for a bugfix, including accepting the changelog port."""
-    mock_all["_git_command_map"][
-        ("git", "rev-parse", "--abbrev-ref", "HEAD")
-    ].stdout = "1.1.x"
+    mock_all["current_branch"].return_value = "1.1.x"
     mock_all["questionary_confirm"].return_value.ask.return_value = True
     mock_porting_func = mocker.patch(
         "openwisp_utils.releaser.release.port_changelog_to_main"
@@ -393,12 +390,13 @@ def test_main_flow_skip_pr_creation(mock_all):
     """Tests the flow where user skips PR creation."""
     mock_gh = mock_all["GitHub"].return_value
     mock_gh.create_pr.side_effect = SkipSignal
+    mock_gh.find_pr.side_effect = [None, "http://pr.url/1"]
 
     run_release()
 
     # Ensure the user is prompted to complete the step manually
     mock_all["questionary_confirm"].assert_any_call(
-        "Press Enter when you have merged the PR manually."
+        "Press Enter when you have created the PR manually."
     )
     # The rest of the flow should continue, so release creation should be attempted
     mock_gh.create_release.assert_called_once()
@@ -408,6 +406,7 @@ def test_main_flow_skip_release_creation(mock_all):
     """Tests the flow where user skips GitHub release creation."""
     mock_gh = mock_all["GitHub"].return_value
     mock_gh.create_release.side_effect = SkipSignal
+    mock_gh.find_release.side_effect = [None, "http://release.url/1"]
 
     run_release()
 
@@ -418,10 +417,7 @@ def test_main_flow_skip_release_creation(mock_all):
 
 
 @patch("openwisp_utils.releaser.release.branch_exists")
-@patch("openwisp_utils.releaser.release.subprocess.run")
-def test_port_changelog_to_main_flow_markdown(
-    mock_subprocess, mock_branch_exists, mock_all
-):
+def test_port_changelog_to_main_flow_markdown(mock_branch_exists, mock_all):
     """Tests the changelog porting process for a Markdown file."""
     mock_gh = MagicMock()
     mock_config_md = {"changelog_path": "CHANGES.md"}
@@ -436,11 +432,11 @@ def test_port_changelog_to_main_flow_markdown(
 
 
 @patch("openwisp_utils.releaser.release.branch_exists")
-@patch("openwisp_utils.releaser.release.subprocess.run")
-def test_port_changelog_skip_pr_creation(mock_subprocess, mock_branch_exists, mock_all):
+def test_port_changelog_skip_pr_creation(mock_branch_exists, mock_all):
     """Tests skipping PR creation during changelog porting."""
     mock_gh = MagicMock()
     mock_gh.create_pr.side_effect = SkipSignal
+    mock_gh.find_pr.side_effect = [None, "http://pr.url/1"]
     mock_config = {"changelog_path": "CHANGES.rst"}
     mock_branch_exists.return_value = True
     mock_all["questionary_select"].return_value.ask.return_value = "main"
@@ -547,6 +543,7 @@ def test_start_next_alpha(
         hook.chmod(0o755)
 
     gh = MagicMock()
+    gh.find_pr.return_value = None
     gh.create_pr.return_value = "https://github.com/example/example/pull/1"
 
     @capture_stdout()
@@ -564,7 +561,10 @@ def test_start_next_alpha(
         source = "chore/bump-version-1.4.0"
         assert remote_base == git("rev-parse", "1.3.0")
         gh.create_pr.assert_called_once_with(
-            source, base, "[bump] Bumped version to 1.4.0 alpha"
+            source,
+            base,
+            "[bump] Bumped version to 1.4.0 alpha",
+            commit=git("rev-parse", source),
         )
     else:
         source = base
@@ -593,7 +593,9 @@ def test_start_next_alpha(
     assert "- A feature." in new_changelog
 
 
-def test_feature_flow_prompts_for_alpha_after_publishing(mock_all, mocker):
+def test_feature_flow_prompts_for_alpha_after_publishing(
+    mock_all, mocker, mock_checkout
+):
     config, gh = mock_all["check_prerequisites"].return_value
     config["package_type"] = "python"
     gh.create_release.return_value = (
@@ -604,7 +606,9 @@ def test_feature_flow_prompts_for_alpha_after_publishing(mock_all, mocker):
     calls.attach_mock(gh.create_release, "create_release")
     calls.attach_mock(start_next_alpha, "start_next_alpha")
     run_release()
-    start_next_alpha.assert_called_once_with(gh, "main", "1.3.0", "1.4.0")
+    start_next_alpha.assert_called_once_with(
+        gh, "main", "1.3.0", "1.4.0", checkout=mock_checkout
+    )
     assert [entry[0] for entry in calls.mock_calls] == [
         "create_release",
         "start_next_alpha",
@@ -620,7 +624,7 @@ def test_alpha_does_not_fall_back_on_a_non_fast_forward_push(mock_run):
         stderr="error: failed to push some refs",
     )
     with pytest.raises(subprocess.CalledProcessError):
-        _push_alpha_to_base("master")
+        _push_alpha_to_base("master", "base-tip", "alpha-commit")
 
 
 def test_release_stops_when_reviewed_rst_notes_cannot_be_read(mock_all):
@@ -633,7 +637,11 @@ def test_release_stops_when_reviewed_rst_notes_cannot_be_read(mock_all):
 
 
 @pytest.mark.parametrize("path_key", ["changelog_path", "version_path"])
-def test_alpha_rejects_symlinked_paths_before_editing(project_dir, mocker, path_key):
+def test_alpha_rejects_symlinked_paths_before_editing(
+    project_dir, mocker, mock_checkout, path_key
+):
+    from openwisp_utils.releaser.recovery import ReleaseCheckout
+
     paths = {"changelog_path": "CHANGES.md", "version_path": "package.json"}
     target = project_dir / "other-file"
     target.write_text('{"version": "1.3.0"}')
@@ -643,15 +651,9 @@ def test_alpha_rejects_symlinked_paths_before_editing(project_dir, mocker, path_
             path.symlink_to(target.name)
         else:
             path.write_text('{"version": "1.3.0"}')
-    git = mocker.patch("openwisp_utils.releaser.bump.subprocess.run")
-    output = {
-        "rev-parse": "tip\ntip",
-        "--show-toplevel": str(project_dir),
-        "remote": b"example.git",
-    }
-    git.side_effect = lambda args, **kwargs: MagicMock(
-        stdout=output.get(args[-1], output.get(args[1], ""))
-    )
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "add", "--", *paths.values()], check=True)
+    mock_checkout.tracked_file.side_effect = ReleaseCheckout.tracked_file
     update_changelog = mocker.patch(
         "openwisp_utils.releaser.bump.start_unreleased_section",
         side_effect=AssertionError("The changelog writer must not run"),
@@ -660,13 +662,41 @@ def test_alpha_rejects_symlinked_paths_before_editing(project_dir, mocker, path_
     real_open = open
 
     def guarded_open(path, *args, **kwargs):
-        assert path != paths[path_key], "Configuration opened the symlink"
+        assert str(path) not in (
+            paths[path_key],
+            str(project_dir / paths[path_key]),
+        ), "Configuration opened the symlink"
         return real_open(path, *args, **kwargs)
 
     with patch("builtins.open", side_effect=guarded_open):
         with pytest.raises(
             RuntimeError, match="must be a regular file inside the checkout"
         ):
-            start_next_alpha(MagicMock(), "main", "1.3.0", "1.4.0")
+            start_next_alpha(
+                MagicMock(), "main", "1.3.0", "1.4.0", checkout=mock_checkout
+            )
     update_changelog.assert_not_called()
     update_version.assert_not_called()
+
+
+def test_missing_tag_after_lookup_does_not_publish(mock_all):
+    gh = mock_all["GitHub"].return_value
+
+    def lookup(*args):
+        gh.tag_object.return_value = None
+        return None
+
+    gh.find_release.side_effect = lookup
+    with pytest.raises(RuntimeError, match="Tag .* changed"):
+        run_release()
+    gh.create_release.assert_not_called()
+
+
+@pytest.mark.parametrize("tag", [None, SkipSignal])
+def test_manual_release_requires_verified_tag(mock_all, tag):
+    gh = mock_all["GitHub"].return_value
+    gh.create_release.side_effect = SkipSignal
+    gh.find_release.side_effect = [None, "http://release.url/1"]
+    gh.tag_object.side_effect = ["tag-object", tag]
+    with pytest.raises((RuntimeError, SkipSignal)):
+        run_release()
