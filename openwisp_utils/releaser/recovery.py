@@ -557,6 +557,7 @@ class ReleaseCheckout:
             "diff",
             "--binary",
             "--no-ext-diff",
+            "--no-textconv",
             "--no-renames",
             "HEAD",
             "--",

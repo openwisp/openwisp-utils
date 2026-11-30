@@ -761,3 +761,15 @@ def test_scratch_disables_external_fsmonitor(repository, tmp_path, monkeypatch):
         assert git("config", "--get", "core.fsmonitor") == "false"
 
     checkout.edit("Check monitor policy", check_policy)
+
+
+def test_fingerprint_detects_changes_hidden_by_textconv(repository):
+    git("config", "diff.preview.textconv", "cut -c1")
+    Path(".gitattributes").write_text("package.json diff=preview\n")
+    git("add", ".gitattributes")
+    git("commit", "-m", "Configure preview")
+    path = Path("package.json")
+    path.write_text('{"version": "1.3.0"}\n')
+    reviewed = recovery.ReleaseCheckout.fingerprint()
+    path.write_text('{"version": "1.4.0"}\n')
+    assert recovery.ReleaseCheckout.fingerprint() != reviewed
