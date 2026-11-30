@@ -558,6 +558,7 @@ class ReleaseCheckout:
             "--binary",
             "--no-ext-diff",
             "--no-textconv",
+            "--ignore-submodules=none",
             "--no-renames",
             "HEAD",
             "--",

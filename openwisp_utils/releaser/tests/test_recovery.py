@@ -415,9 +415,9 @@ def test_alpha_push_does_not_restore_deleted_base(repository, mocker):
     gh, _ = repository
     push = bump._push_alpha_to_base
 
-    def remove_base(base, expected):
+    def remove_base(base, expected, commit):
         git("push", "origin", "--delete", base)
-        return push(base, expected)
+        return push(base, expected, commit)
 
     mocker.patch.object(bump, "_push_alpha_to_base", side_effect=remove_base)
     with pytest.raises(subprocess.CalledProcessError):
@@ -773,3 +773,67 @@ def test_fingerprint_detects_changes_hidden_by_textconv(repository):
     reviewed = recovery.ReleaseCheckout.fingerprint()
     path.write_text('{"version": "1.4.0"}\n')
     assert recovery.ReleaseCheckout.fingerprint() != reviewed
+
+
+def test_alpha_push_uses_recorded_commit(repository, mocker):
+    from openwisp_utils.releaser import bump
+
+    gh, _ = repository
+    old_tip = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-m", "Base update")
+    git("push", "origin", "main")
+    checkout = recovery.ReleaseCheckout(recovery.Recovery())
+    lookup = checkout.remote_ref
+    push = bump._push_alpha_to_base
+
+    def observe(ref):
+        remote = lookup(ref)
+        if ref == "refs/heads/main":
+            git("checkout", "--detach", old_tip)
+        return remote
+
+    def stop_after_push(*args):
+        assert push(*args)
+        assert lookup("refs/heads/main") == checkout.expected[1]
+        raise KeyboardInterrupt
+
+    mocker.patch.object(checkout, "remote_ref", side_effect=observe)
+    mocker.patch.object(bump, "_push_alpha_to_base", side_effect=stop_after_push)
+    with pytest.raises(KeyboardInterrupt):
+        bump.start_next_alpha(gh, "main", "1.2.0", "1.3.0", checkout=checkout)
+
+
+def test_review_pins_dependency_revision(repository):
+    git(
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-b",
+        "main",
+        str(Path.cwd().parent / "origin.git"),
+        "dep",
+    )
+    git("commit", "-m", "Pin dependency")
+    git("config", "diff.ignoreSubmodules", "all")
+    checkout = recovery.ReleaseCheckout(recovery.Recovery())
+    Path("CHANGES.md").write_text("Reviewed notes\n")
+    reviewed = checkout.fingerprint()
+    pinned = git("rev-parse", "HEAD:dep")
+    git(
+        "-C",
+        "dep",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Other revision",
+    )
+    with pytest.raises(RuntimeError, match="Files changed"):
+        checkout.commit("Commit release", "Release", reviewed)
+    assert git("rev-parse", "HEAD:dep") == pinned
