@@ -864,7 +864,8 @@ class ReleaseCheckout:
             reused = self.local_ref(ref) is not None
             if not reused:
                 git("tag", "-s", tag, target, "-m", title)
-            header, _, message = _output("cat-file", "tag", ref).partition("\n\n")
+            object_id = self.local_ref(ref)
+            header, _, message = _output("cat-file", "tag", object_id).partition("\n\n")
             note, _, signature = message.partition("\n-----BEGIN ")
             if (
                 not header.startswith(f"object {target}\ntype commit\ntag {tag}\n")
@@ -876,12 +877,12 @@ class ReleaseCheckout:
                 raise RuntimeError(
                     f"Tag '{tag}' does not match the planned signed tag."
                 )
-            if reused and git("verify-tag", ref, check=False).returncode:
+            if reused and git("verify-tag", object_id, check=False).returncode:
                 raise RuntimeError(
                     f"Could not verify the signature of reused tag '{tag}'. "
                     "Configure Git to trust the signing key before resuming."
                 )
-            return self.local_ref(ref)
+            return object_id
 
         return self.recovery.run(step, perform)
 

@@ -33,6 +33,7 @@ def repository(project_dir, monkeypatch, mocker, request):
     git("config", "user.name", "Release Test")
     git("config", "user.email", "release@example.com")
     git("config", "commit.gpgsign", "false")
+    git("config", "core.hooksPath", "/dev/null")
     key = project_dir / "signing-key"
     subprocess.run(
         ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
@@ -426,7 +427,7 @@ def test_alpha_push_does_not_restore_deleted_base(repository, mocker):
 
 
 @pytest.mark.parametrize("repository", ["1.2"], indirect=True)
-def test_skip_changelog_port_after_plan_failure(repository, mocker):
+def test_skip_changelog_port_after_plan_failure(repository, mocker, capsys):
     gh, state_dir = repository
     gh.port = True
     update = release.update_changelog_file
@@ -445,6 +446,9 @@ def test_skip_changelog_port_after_plan_failure(repository, mocker):
         return_value=mocker.Mock(ask=lambda: "Skip the optional step"),
     )
     release.main()
+    assert "Skipped the optional port step. Complete it manually if needed." in (
+        capsys.readouterr().out
+    )
     state = json.loads(next(state_dir.rglob("state.json")).read_text())
     assert state["complete"]
     assert git("branch", "--show-current") == "1.2"
@@ -998,3 +1002,24 @@ def test_deleted_local_branch_with_remote_copy_does_not_restart(repository):
         },
     )
     assert not state.discarded_before_review(recovery.ReleaseCheckout(state))
+
+
+def test_tag_returns_verified_object_when_ref_moves(repository, mocker):
+    state = recovery.Recovery()
+    checkout = recovery.ReleaseCheckout(state)
+    target = checkout.expected[1]
+    state.data["pending"] = {"step": "Sign tag", "intent": target}
+    git("tag", "-s", "1.3.0", target, "-m", "Version 1.3.0")
+    original = git("rev-parse", "refs/tags/1.3.0")
+    output = recovery._output
+
+    def move_after_read(*args, **kwargs):
+        result = output(*args, **kwargs)
+        if args[:2] == ("cat-file", "tag"):
+            git("update-ref", "refs/tags/1.3.0", target)
+        return result
+
+    mocker.patch.object(recovery, "_output", side_effect=move_after_read)
+    assert checkout.tag("Sign tag", "1.3.0", "Version 1.3.0", target) == original
+    with pytest.raises(RuntimeError, match="changed before pushing"):
+        checkout.push("Push tag", "refs/tags/1.3.0", original)
