@@ -677,3 +677,16 @@ def test_alpha_rejects_symlinked_paths_before_editing(
             )
     update_changelog.assert_not_called()
     update_version.assert_not_called()
+
+
+def test_missing_tag_after_lookup_does_not_publish(mock_all):
+    gh = mock_all["GitHub"].return_value
+
+    def lookup(*args):
+        gh.tag_object.return_value = None
+        return None
+
+    gh.find_release.side_effect = lookup
+    with pytest.raises(RuntimeError, match="Tag .* changed"):
+        run_release()
+    gh.create_release.assert_not_called()

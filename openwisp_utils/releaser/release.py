@@ -419,13 +419,14 @@ def _continue_release(state, gh):
         if (
             checkout.remote_ref(tag_ref) != tag_object
             or checkout.local_ref(tag_ref) != tag_object
-            or gh.tag_object(new_version) != tag_object
         ):
             raise RuntimeError(f"Tag '{new_version}' changed before publishing.")
         try:
-            return gh.find_release(
-                new_version, release_title, release_body
-            ) or gh.create_release(
+            existing = gh.find_release(new_version, release_title, release_body)
+            # The lookup can wait for a retry, during which the tag may change.
+            if gh.tag_object(new_version) != tag_object:
+                raise RuntimeError(f"Tag '{new_version}' changed before publishing.")
+            return existing or gh.create_release(
                 new_version,
                 release_title,
                 release_body,
