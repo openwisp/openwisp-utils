@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 
 import questionary
+from openwisp_utils.releaser.bump import start_next_alpha
 from openwisp_utils.releaser.changelog import (
     format_rst_block,
     get_release_block_from_file,
@@ -31,6 +32,7 @@ from openwisp_utils.releaser.version import (
     bump_version,
     determine_new_version,
     get_current_version,
+    supports_alpha,
 )
 
 MAIN_BRANCHES = ["master", "main"]
@@ -296,17 +298,23 @@ def main():
     )
     questionary.confirm("Press Enter when you have finished editing...").ask()
 
+    is_rst = config["changelog_format"] == "rst"
+    if is_rst:
+        # The extractor expects normalized headings, including after manual edits.
+        format_file_with_docstrfmt(changelog_path)
     print("\nReading final changelog content from disk...")
     latest_changelog_block = get_release_block_from_file(config, new_version)
     if not latest_changelog_block:
+        if is_rst:
+            raise RuntimeError(
+                f"Could not find the reviewed RST heading for {new_version} in "
+                f"{changelog_path}. Correct the heading before publishing."
+            )
         print(
             "\nWarning: Could not re-read the changelog block. Using initially generated content.",
             file=sys.stderr,
         )
         latest_changelog_block = full_release_block
-
-    if config["changelog_format"] == "rst":
-        format_file_with_docstrfmt(changelog_path)
 
     release_branch = f"release/{new_version}"
     pr_title = f"[release] Version {new_version}"
@@ -371,7 +379,7 @@ def main():
     try:
         release_body_md = normalize_markdown(release_body_md)
         release_url = gh.create_release(tag_name, release_title, release_body_md)
-        print(f"📦 Draft release created on GitHub: {release_url}")
+        print(f"📦 Release published on GitHub: {release_url}")
     except SkipSignal:
         print(
             "\nOperation skipped. Please create the GitHub release manually."
@@ -379,9 +387,10 @@ def main():
             f"\n  Title: {release_title}"
             "\n  Body: (You can find the content in the latest commit)."
         )
-        questionary.confirm(
+        if not questionary.confirm(
             "Press Enter when you have created the release manually."
-        ).ask()
+        ).ask():
+            return
 
     print("\n🎉 Release process completed successfully!")
 
@@ -403,3 +412,12 @@ def main():
             )
         else:
             print("Skipping changelog port. Please remember to do it manually.")
+    elif (
+        supports_alpha(config)
+        and questionary.confirm(
+            f"Start the next alpha cycle on '{original_branch}' now?", default=True
+        ).ask()
+    ):
+        next_version = determine_new_version(new_version, "final", is_bugfix=False)
+        if next_version:
+            start_next_alpha(gh, original_branch, new_version, next_version)
