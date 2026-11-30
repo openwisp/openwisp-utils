@@ -1187,3 +1187,52 @@ def test_push_ref_rejects_existing_different_remote(repository, mocker):
     with pytest.raises(RuntimeError, match="Origin already has a different"):
         checkout.push("Push", "refs/heads/main", git("rev-parse", "HEAD"))
     assert git("ls-remote", "origin", "refs/heads/main").split()[0] == old
+
+
+def test_recovery_rejects_changed_remote(repository):
+    _, directory = repository
+    state = recovery.Recovery()
+    state.start(
+        directory,
+        "test/repo",
+        "main",
+        "1.3.0",
+        config={},
+        approved_block="Notes",
+        date="2025-08-11",
+        tag_date="2025-08-11",
+    )
+    git("remote", "set-url", "origin", str(Path.cwd().parent / "different.git"))
+    with pytest.raises(RuntimeError, match="original remote"):
+        recovery.Recovery.find(directory, "test/repo", "main")
+
+
+def test_recovery_lock_rejects_another_release_process(repository):
+    _, directory = repository
+    with recovery.Recovery.lock(directory, "test/repo"):
+        with pytest.raises(RuntimeError, match="Another releaser process"):
+            with recovery.Recovery.lock(directory, "test/repo"):
+                pytest.fail("A second lock should not be acquired")
+
+
+def test_state_directory_rejects_checkout_and_uses_absolute_default(
+    repository, monkeypatch
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(Path.cwd()))
+    with pytest.raises(RuntimeError, match="outside the checkout"):
+        recovery.state_directory()
+    monkeypatch.setenv("XDG_STATE_HOME", "relative")
+    assert recovery.state_directory() == Path.home() / ".local/state/openwisp-releaser"
+
+
+def test_pending_step_asks_before_resuming(mocker):
+    state = recovery.Recovery(data={"pending": {"step": "Push"}, "steps": {}})
+    offer = mocker.patch.object(state, "offer_resume")
+    state.offer_pending_step()
+    offer.assert_called_once_with("Push")
+
+
+def test_recovery_requires_one_push_url(mocker):
+    mocker.patch.object(recovery, "_output", return_value="first\nsecond")
+    with pytest.raises(RuntimeError, match="exactly one push URL"):
+        recovery._push_url()
