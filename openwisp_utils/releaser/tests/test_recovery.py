@@ -1160,21 +1160,23 @@ def test_sync_branch_rejects_non_fast_forward_and_missing_release(repository, mo
     state = recovery.Recovery()
     mocker.patch.object(state, "_save")
     checkout = recovery.ReleaseCheckout(state)
-    original = git("rev-parse", "HEAD")
     git("checkout", "-b", "other")
     git("commit", "--allow-empty", "-m", "Other branch")
     other = git("rev-parse", "HEAD")
     git("checkout", "main")
     git("commit", "--allow-empty", "-m", "Main branch")
     checkout.recovery.data["position"] = checkout.position()
+    before = checkout.position()
     with pytest.raises(RuntimeError, match="cannot fast-forward"):
         checkout.sync_branch("Sync", "main", target=other)
+    assert checkout.position() == before
     state.data["pending"] = None
+    before = checkout.position()
     with pytest.raises(RuntimeError, match="does not contain the merged release"):
         checkout.sync_branch(
             "Sync", "main", target=git("rev-parse", "HEAD"), contains=other
         )
-    assert checkout.position()[1] != original
+    assert checkout.position() == before
 
 
 def test_push_ref_rejects_existing_different_remote(repository, mocker):
