@@ -5,7 +5,7 @@ from setuptools import find_packages, setup
 extras_require = {
     "qa": [
         "black>=25.1,<26.11",
-        "flake8~=7.4.1",
+        "flake8~=7.5.0",
         "isort>=6.0.1,<8.1.0",
         "coverage>=7.10.0,<7.18.0",
         "tblib~=3.2.2",
