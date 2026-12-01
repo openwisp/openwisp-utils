@@ -35,7 +35,7 @@ extras_require = {
         "setuptools",
     ],
     "github_actions": [
-        "google-genai>=1.62.0,<3.0.0",
+        "google-genai>=1.62.0,<4.0.0",
         "PyGithub>=2.5.0,<3.0.0",
     ],
 }
