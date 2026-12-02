@@ -15,11 +15,14 @@ class SkipSignal(Exception):
     pass
 
 
-def retryable_request(**kwargs):
+def retryable_request(*, before_retry=None, allowed_status=(), **kwargs):
     """Executes a requests call and provides a retry/skip/abort prompt on failure."""
+    kwargs.setdefault("timeout", 30)
     while True:
         try:
             response = requests.request(**kwargs)
+            if allowed_status and response.status_code in allowed_status:
+                return response
             response.raise_for_status()
             return response
         except requests.RequestException as e:
@@ -46,6 +49,10 @@ def retryable_request(**kwargs):
 
             if decision == "Retry":
                 time.sleep(1)
+                if before_retry:
+                    existing = before_retry()
+                    if existing:
+                        return existing
                 continue
             elif decision == "Skip":
                 raise SkipSignal("User chose to skip this operation.")
@@ -171,7 +178,7 @@ def normalize_markdown(text):
     ).strip()
 
 
-def _call_docstrfmt(file_path):
+def _call_docstrfmt(file_path, *, raw_output=False):
     return subprocess.run(
         [
             "docstrfmt",
@@ -180,6 +187,7 @@ def _call_docstrfmt(file_path):
             "=-~+^\"'.:",
             "--line-length",
             "74",
+            *(["--raw-output"] if raw_output else []),
             file_path,
         ],
         check=True,
@@ -189,7 +197,7 @@ def _call_docstrfmt(file_path):
     )
 
 
-def format_file_with_docstrfmt(file_path):
+def format_file_with_docstrfmt(file_path, *, interactive=True):
     """Format a file using `docstrfmt`."""
     while True:
         try:
@@ -197,6 +205,15 @@ def format_file_with_docstrfmt(file_path):
             print(f"✅ Formatted {file_path} successfully.")
             break
         except subprocess.CalledProcessError as e:
+            if not interactive:
+                # Planned edits run on a disposable copy. Editing the real
+                # file would not fix this run and could invalidate the plan.
+                raise RuntimeError(
+                    f"Could not format {file_path} while planning release edits:\n{e.stderr}"
+                    "\nNo planned edits were applied. Retry after fixing the formatter. "
+                    "If an optional step needs manual changes, leave the checkout "
+                    "unchanged, rerun the releaser, and skip the optional step first."
+                ) from e
             print(
                 f"\n❌ ERROR: `docstrfmt` failed to format '{file_path}'.",
                 file=sys.stderr,

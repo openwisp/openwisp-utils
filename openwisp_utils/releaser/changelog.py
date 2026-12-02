@@ -1,17 +1,22 @@
 import importlib.resources as pkg_resources
 import os
 import re
+import string
 import subprocess
 import sys
 import tempfile
 
 import questionary
 
-from .constants import ISSUE_REFERENCE_KEYWORDS
+from .constants import ISSUE_REFERENCE_KEYWORDS, MARKDOWN_HEADING
 from .utils import _call_docstrfmt
 
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
+# After docstrfmt, '=' starts a parent-level section and '-' starts a sibling
+# release-level section. Leave any explicit targets attached to their heading.
+RST_HEADING_START = r"\n\n(?:\.\. _[^\n]+:[ \t]*\n\n)*\S[^\n]*\n"
+RST_SECTION_END = rf"(?={RST_HEADING_START}(?:-{{2,}}|={{2,}})$|\Z)"
 
 
 def _get_changelog_line_content(line):
@@ -51,7 +56,7 @@ def find_cliff_config():
         return None
 
 
-def run_git_cliff(version=None):
+def run_git_cliff(version=None, *, pull=True):
     """Runs git-cliff for untagged commits on the current branch."""
     config_path = find_cliff_config()
     if not config_path:
@@ -61,15 +66,16 @@ def run_git_cliff(version=None):
         )
         sys.exit(1)
     # Pull latest tags before calculating changelog
-    try:
-        subprocess.run(
-            ["git", "pull", "--tags"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except subprocess.CalledProcessError as e:
-        print(f"Warning: Failed to pull tags: {e.stderr}", file=sys.stderr)
+    if pull:
+        try:
+            subprocess.run(
+                ["git", "pull", "--tags"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except subprocess.CalledProcessError as e:
+            print(f"Warning: Failed to pull tags: {e.stderr}", file=sys.stderr)
     # Run git-cliff to calculate changelog
     try:
         cmd = [
@@ -316,32 +322,36 @@ def format_rst_block(content):
 def get_release_block_from_file(config, version):
     """Reads the entire changelog file and extracts the block for a specific version."""
     changelog_path = config["changelog_path"]
+    is_md = changelog_path.endswith(".md")
+    prefix = "Version " if config.get("changelog_uses_version_prefix", True) else ""
     with open(changelog_path, "r", encoding="utf-8") as f:
+        if not is_md:
+            match = re.search(
+                rf"^{re.escape(prefix + version)}(?=[ \t\n])[^\n]*\n-{{2,}}$"
+                rf"(?s:.*?){RST_SECTION_END}",
+                f.read(),
+                re.MULTILINE,
+            )
+            return match[0].strip() if match else None
         lines = f.readlines()
 
     release_lines = []
     in_release_block = False
-    is_md = changelog_path.endswith(".md")
-    # Adaptively add the 'Version ' prefix based on detected style
-    prefix = "Version " if config.get("changelog_uses_version_prefix", True) else ""
-
-    start_pattern = f"## {prefix}{version}" if is_md else f"{prefix}{version}"
-    # This regex is used to find the next version header to know when to stop parsing
-    next_version_regex_str = (
-        rf"^## {re.escape(prefix)}\d+\.\d+\.\d+"
-        if is_md
-        else rf"^{re.escape(prefix)}\d+\.\d+\.\d+"
+    start_pattern = re.compile(
+        rf"^{MARKDOWN_HEADING}{re.escape(prefix + version)}(?=[ \t\n]|$)"
     )
-    next_version_regex = re.compile(next_version_regex_str)
+    # An older entry may use a different prefix from the current release.
+    next_version_regex = re.compile(
+        rf"^{MARKDOWN_HEADING}(?:Version[ \t]+)?\d+\.\d+\.\d+"
+    )
 
     for line in lines:
-        stripped_line = line.strip()
-        if stripped_line.startswith(start_pattern):
+        if not in_release_block and start_pattern.match(line):
             in_release_block = True
             release_lines.append(line)
             continue
         # Stop if we are in a block and find the next version header
-        if in_release_block and next_version_regex.match(stripped_line):
+        if in_release_block and next_version_regex.match(line):
             break
         if in_release_block:
             release_lines.append(line)
@@ -349,7 +359,9 @@ def get_release_block_from_file(config, version):
     return "".join(release_lines).strip() if release_lines else None
 
 
-def update_changelog_file(changelog_path, new_block, is_port=False):
+def update_changelog_file(
+    changelog_path, new_block, is_port=False, *, start_unreleased=False
+):
     # Updates the changelog file for all release types.
     # - For a feature release, it replaces the entire [Unreleased] section with the new content.
     # - For a ported bugfix, it inserts the new block in descending version order.
@@ -360,19 +372,81 @@ def update_changelog_file(changelog_path, new_block, is_port=False):
             content = f.read()
     except FileNotFoundError:
         content = "# Change log\n\n" if is_md else "Changelog\n=========\n\n"
+    else:
+        if not is_md and content.strip():
+            # Docutils assigns depths in order of first appearance. Normalize
+            # existing sections before introducing new heading adornments.
+            try:
+                content = _call_docstrfmt(changelog_path, raw_output=True).stdout
+            except subprocess.CalledProcessError as e:
+                raise RuntimeError(
+                    f"Could not format {changelog_path} before updating it:\n{e.stderr}"
+                ) from e
+            if not content.strip():
+                raise RuntimeError(
+                    f"docstrfmt produced no output for {changelog_path}. "
+                    "Check whether the file is excluded from formatting."
+                )
 
-    # Regex to find the entire [Unreleased] block, with optional "Version" prefix
+    # Fenced examples can look like release headings and be overwritten.
+    if is_md and re.search(r"(?m)^ {0,3}(?:`{3,}|~{3,})", content):
+        raise RuntimeError(
+            f"{changelog_path} contains fenced code. Update the changelog manually."
+        )
+
+    # Markdown may escape the brackets to prevent a reference link.
+    markdown_marker = r"\\?\[Unreleased\\?\]"
+    version_heading = r"(?:Version[ \t]+)?\d+\.\d+\.\d+[^\n]*"
+    rst_unreleased_title = r"(?:(?:Version[ \t]+)?\S+[ \t]+)?\[Unreleased\][ \t]*"
+    rst_release_heading = rf"{version_heading}\n-{{2,}}[ \t]*$"
+    if not is_md:
+        punctuation = re.escape(string.punctuation)
+        rst_headings = re.compile(
+            rf"^(?:{version_heading}|{rst_unreleased_title})\n([{punctuation}])\1+[ \t]*$",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        if any(match[1] != "-" for match in rst_headings.finditer(content)):
+            raise RuntimeError(
+                f"Release headings in {changelog_path} must be direct subsections "
+                "of the changelog title. Update the changelog manually."
+            )
     unreleased_block_regex_str = (
-        r"^(##\s+(?:Version\s+)?\S+\s+\[Unreleased\](?:.|\n)*?)(?=\n##\s+(?:Version\s+)?|\Z)"
+        rf"^{MARKDOWN_HEADING}(?:(?:Version[ \t]+)?\S+[ \t]+)?"
+        rf"{markdown_marker}(?:.|\n)*?(?=\n{MARKDOWN_HEADING}|\Z)"
         if is_md
-        else r"^((?:Version\s+)?\S+\s+\[Unreleased\]\n-+(?:.|\n)*?)(?=\n(?:Version\s+)?\d+\.\d+\.\d+\s+\[|\Z)"
+        else rf"^{rst_unreleased_title}\n-{{2,}}[ \t]*$(?s:.*?){RST_SECTION_END}"
     )
     unreleased_block_regex = re.compile(
         unreleased_block_regex_str, re.IGNORECASE | re.MULTILINE
     )
     unreleased_match = unreleased_block_regex.search(content)
 
-    if not unreleased_match:
+    if unreleased_match and start_unreleased:
+        raise RuntimeError(
+            f"{changelog_path} already has an unreleased section. Review it before bumping to alpha."
+        )
+
+    release_heading = (
+        rf"{MARKDOWN_HEADING}{version_heading}" if is_md else rst_release_heading
+    )
+    first_release = re.search(
+        rf"^{release_heading}", content, re.MULTILINE | re.IGNORECASE
+    )
+    if start_unreleased and not first_release:
+        raise RuntimeError(f"Could not find a release heading in {changelog_path}.")
+    if first_release and (
+        start_unreleased or (not is_md and not is_port and not unreleased_match)
+    ):
+        # Keep the preamble outside the block that the next release will replace.
+        insertion_point = first_release.start()
+        new_content = (
+            content[:insertion_point].rstrip()
+            + "\n\n"
+            + new_block.strip()
+            + "\n\n"
+            + content[insertion_point:]
+        )
+    elif not unreleased_match and (not is_port or is_md or not first_release):
         # Fallback if no [Unreleased] section is found: insert after the main title.
         lines = content.splitlines(keepends=True)
         header_end_index = 1
@@ -386,7 +460,7 @@ def update_changelog_file(changelog_path, new_block, is_port=False):
         # For a bugfix port, insert the new block before the first lower release version.
         version_header_regex = re.compile(
             (
-                r"^##\s+(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
+                rf"^{MARKDOWN_HEADING}(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
                 if is_md
                 else r"^(?:Version\s+)?(\d+)\.(\d+)\.(\d+)[^\n]*"
             ),
@@ -395,10 +469,18 @@ def update_changelog_file(changelog_path, new_block, is_port=False):
         version_match = version_header_regex.search(new_block)
         if version_match:
             version = tuple(map(int, version_match.groups()))
+            history_end = len(content)
+            if not is_md:
+                history_start = (unreleased_match or first_release).start()
+                next_parent = re.compile(
+                    rf"{RST_HEADING_START}={{2,}}$", re.MULTILINE
+                ).search(content, history_start)
+                if next_parent:
+                    history_end = next_parent.start()
             release_matches = [
                 match
-                for match in version_header_regex.finditer(content)
-                if "[unreleased]" not in match.group().lower()
+                for match in version_header_regex.finditer(content, 0, history_end)
+                if not re.search(markdown_marker, match.group(), re.IGNORECASE)
             ]
             insertion_point = next(
                 (
@@ -406,26 +488,43 @@ def update_changelog_file(changelog_path, new_block, is_port=False):
                     for match in release_matches
                     if tuple(map(int, match.groups())) < version
                 ),
-                len(content),
+                history_end,
             )
-        else:
+        elif unreleased_match:
             insertion_point = unreleased_match.end()
+        else:
+            insertion_point = first_release.start()
         new_content = (
             content[:insertion_point].rstrip()
             + "\n\n"
             + new_block.strip()
             + "\n\n"
-            + content[insertion_point:].lstrip()
+            + content[insertion_point:].lstrip("\n")
         )
     else:
         # For a feature release, REPLACE the entire [Unreleased] block.
         # We add a newline to the replacement to ensure there's a blank line
         # between the new block and the next version.
         replacement = new_block.strip() + "\n"
-        new_content = unreleased_block_regex.sub(replacement, content, count=1)
+        start, end = unreleased_match.span()
+        new_content = content[:start] + replacement + content[end:]
 
     # Clean up any triple newlines to ensure clean formatting
     final_content = re.sub(r"\n\n\n+", "\n\n", new_content.strip()) + "\n"
 
     with open(changelog_path, "w", encoding="utf-8") as f:
         f.write(final_content)
+
+
+def start_unreleased_section(config, version):
+    prefix = "Version " if config.get("changelog_uses_version_prefix", True) else ""
+    heading = f"{prefix}{version} [unreleased]"
+    if config["changelog_format"] == "md":
+        heading = f"## {heading}"
+    else:
+        heading = f"{heading}\n{'-' * len(heading)}"
+    update_changelog_file(
+        config["changelog_path"],
+        f"{heading}\n\nWork in progress.",
+        start_unreleased=True,
+    )

@@ -10,3 +10,5 @@ ISSUE_REFERENCE_KEYWORDS = (
     "Resolved",
     "Related to",
 )
+
+MARKDOWN_HEADING = r" {0,3}##[ \t]+"
