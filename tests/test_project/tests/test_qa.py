@@ -4,8 +4,13 @@ import tempfile
 from os import path
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import TestCase
-from openwisp_utils.qa import check_commit_message, check_migration_name
+from openwisp_utils.qa import (
+    check_commit_message,
+    check_migration_name,
+    check_pending_migrations,
+)
 from openwisp_utils.tests import capture_stderr, capture_stdout
 
 MIGRATIONS_DIR = path.join(
@@ -72,6 +77,20 @@ class TestQa(TestCase):
                 self.assertIn(message, captured_output.getvalue())
             else:
                 self.fail("SystemExit not raised")
+
+    @patch("django.core.management.call_command")
+    def test_check_pending_migrations_uses_in_memory_db(self, call_command):
+        databases = {
+            "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": "local.db"},
+            "other": {"ENGINE": "django.db.backends.postgresql", "NAME": "pg"},
+        }
+        with patch.object(settings, "DATABASES", databases):
+            check_pending_migrations("first second")
+        self.assertEqual(databases["default"]["NAME"], ":memory:")
+        self.assertEqual(databases["other"]["NAME"], "pg")
+        call_command.assert_called_once_with(
+            "makemigrations", "--dry-run", "first", "second"
+        )
 
     def test_qa_call_check_commit_message_pass(self):
         options = [
