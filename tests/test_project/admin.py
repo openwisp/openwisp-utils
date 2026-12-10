@@ -152,6 +152,12 @@ class AutoOwnerFilter(AutocompleteFilter):
     parameter_name = "owner_id"
 
 
+class BookInline(admin.TabularInline):
+    model = Book
+    fields = ["name", "author"]
+    extra = 0
+
+
 @admin.register(Shelf)
 class ShelfAdmin(TimeReadonlyAdminMixin, admin.ModelAdmin):
     # DO NOT CHANGE: used for testing filters
@@ -164,6 +170,7 @@ class ShelfAdmin(TimeReadonlyAdminMixin, admin.ModelAdmin):
         ReverseBookFilter,
     ]
     search_fields = ["name"]
+    inlines = [BookInline]
 
 
 @admin.register(OrganizationRadiusSettings)
