@@ -1,9 +1,12 @@
+import json
+import os
 import subprocess
 from unittest.mock import mock_open, patch
 
 import pytest
 from openwisp_utils.releaser.version import (
     bump_version,
+    bump_version_files,
     determine_new_version,
     get_current_version,
 )
@@ -225,7 +228,8 @@ def test_get_current_version_npm_with_prerelease():
     assert version_type == "beta"
 
 
-def test_bump_version_npm():
+@patch("openwisp_utils.releaser.version._update_npm_lockfiles", return_value=[])
+def test_bump_version_npm(mock_lockfiles):
     """Tests bumping version for npm packages in package.json."""
     config = {
         "package_type": "npm",
@@ -239,6 +243,7 @@ def test_bump_version_npm():
     assert result is True
     written_content = m_open().write.call_args[0][0]
     assert '"version": "1.2.4"' in written_content
+    mock_lockfiles.assert_called_once_with("1.2.4")
 
 
 # Docker (docker-openwisp) Package Version Tests
@@ -393,3 +398,55 @@ def test_bump_version_generic():
     assert result is True
     written_content = m_open().write.call_args[0][0]
     assert written_content == "1.2.4\n"
+
+
+def test_bump_npm_version_from_alpha_updates_tracked_lock(project_dir, init_git_repo):
+    init_git_repo(project_dir)
+    config = {"version_path": "package.json", "package_type": "npm"}
+    (project_dir / "package.json").write_text('{"version": "1.4.0-alpha"}\n')
+    lock = project_dir / "package-lock.json"
+    lock.write_text(
+        '{"version": "1.4.0-alpha", "packages": {"": {"version": "1.4.0-alpha"}}}\n'
+    )
+    untracked = project_dir / "npm-shrinkwrap.json"
+    untracked.write_text(lock.read_text())
+    subprocess.run(["git", "add", "package-lock.json"], check=True, capture_output=True)
+    assert bump_version(config, "1.4.0") is True
+    assert json.loads(lock.read_text()) == {
+        "version": "1.4.0",
+        "packages": {"": {"version": "1.4.0"}},
+    }
+    assert json.loads(untracked.read_text())["version"] == "1.4.0-alpha"
+
+
+@pytest.mark.parametrize("lockfile", ["package-lock.json", "npm-shrinkwrap.json"])
+@pytest.mark.parametrize("alpha", [False, True])
+def test_bump_npm_rejects_symlinked_lockfile(
+    project_dir, init_git_repo, lockfile, alpha
+):
+    init_git_repo(project_dir)
+    manifest = project_dir / "package.json"
+    original = '{"version": "1.3.0"}\n'
+    manifest.write_text(original)
+    (project_dir / lockfile).symlink_to("missing.json")
+    subprocess.run(["git", "add", "--", lockfile], check=True, capture_output=True)
+    config = {"version_path": manifest.name, "package_type": "npm"}
+    with pytest.raises(RuntimeError, match=rf"{lockfile} is a symlink"):
+        bump_version_files(config, "1.4.0", alpha=alpha)
+    assert manifest.read_text() == original
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires O_NOFOLLOW")
+def test_bump_npm_opens_lockfile_without_following_symlinks(project_dir, init_git_repo):
+    init_git_repo(project_dir)
+    (project_dir / "package.json").write_text('{"version": "1.3.0"}\n')
+    lockfile = "package-lock.json"
+    (project_dir / lockfile).write_text('{"version": "1.3.0"}\n')
+    subprocess.run(["git", "add", "--", lockfile], check=True, capture_output=True)
+    config = {"version_path": "package.json", "package_type": "npm"}
+    with patch("openwisp_utils.releaser.version.os.open", wraps=os.open) as open_file:
+        bump_version_files(config, "1.4.0")
+    open_file.assert_called_once()
+    path, flags = open_file.call_args.args
+    assert path == lockfile
+    assert flags & os.O_NOFOLLOW

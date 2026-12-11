@@ -5,7 +5,7 @@ from setuptools import find_packages, setup
 extras_require = {
     "qa": [
         "black>=25.1,<26.11",
-        "flake8~=7.4.1",
+        "flake8~=7.5.0",
         "isort>=6.0.1,<8.1.0",
         "coverage>=7.10.0,<7.18.0",
         "tblib~=3.2.2",
@@ -22,10 +22,10 @@ extras_require = {
         "channels_redis>=4.2.1,<4.4.0",
     ],
     "channels-test": [
-        "pytest-asyncio>=1.3.0,<1.5.0",
+        "pytest-asyncio>=1.3.0,<1.6.0",
         "pytest-django>=4.10,<4.15",
     ],
-    "celery": ["celery~=5.6.1"],
+    "celery": ["celery~=5.7.0"],
     "selenium": ["selenium>=4.32,<4.52"],
     "releaser": [
         "git-cliff~=2.14.2",
@@ -35,7 +35,7 @@ extras_require = {
         "setuptools",
     ],
     "github_actions": [
-        "google-genai>=1.62.0,<3.0.0",
+        "google-genai>=1.62.0,<4.0.0",
         "PyGithub>=2.5.0,<3.0.0",
     ],
 }

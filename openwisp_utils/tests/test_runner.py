@@ -1,7 +1,9 @@
 """Test shared validation for focused test-runner arguments."""
 
+import abc
 import importlib
 import io
+import os
 import re
 import sys
 import tempfile
@@ -17,6 +19,8 @@ from openwisp_utils.test.runner import (
     compile_test_label_pattern,
     parse_test_arguments,
     parse_test_files,
+    prepare_focused_django_tests,
+    prepare_focused_pytest_tests,
     validate_test_labels,
 )
 
@@ -492,3 +496,164 @@ class TestTestRunner(unittest.TestCase):
                 parse_test_files(
                     ["-sample.test.js"], re.compile(r".*\.test\.js"), root=root
                 )
+
+    def test_rejects_test_classes_without_tests(self):
+        class EmptyCase(unittest.TestCase):
+            pass
+
+        class AbstractCase(unittest.TestCase, metaclass=abc.ABCMeta):
+            @abc.abstractmethod
+            def test_required(self):
+                pass
+
+        class ConcreteCase(AbstractCase):
+            def test_required(self):
+                pass
+
+        class TestExample(unittest.TestCase):
+            def test_ok(self):
+                pass
+
+        class RunTestCase(unittest.TestCase):
+            def runTest(self):
+                pass
+
+        class ClassRunTestCase(unittest.TestCase):
+            @classmethod
+            def runTest(cls):
+                pass
+
+        module = ModuleType("tests.test_one")
+        module.TestCase = unittest.TestCase
+        module.EmptyCase = EmptyCase
+        module.AbstractCase = AbstractCase
+        module.ConcreteCase = ConcreteCase
+        module.TestExample = TestExample
+        module.RunTestCase = RunTestCase
+        module.ClassRunTestCase = ClassRunTestCase
+        parent = ModuleType("tests")
+        parent.test_one = module
+        with patch(
+            "openwisp_utils.test.runner.import_module", return_value=module
+        ), patch.dict(sys.modules, {"tests": parent, "tests.test_one": module}):
+            for name in ("TestCase", "EmptyCase", "AbstractCase"):
+                with self.subTest(name=name):
+                    labels, _ = parse_test_arguments(
+                        [f"tests.test_one.{name}"], PATTERN
+                    )
+                    with self.assertRaises(InvalidTestArgument):
+                        validate_test_labels(labels)
+            for name in (
+                "TestExample",
+                "ConcreteCase",
+                "RunTestCase",
+                "ClassRunTestCase",
+            ):
+                with self.subTest(name=name):
+                    labels, _ = parse_test_arguments(
+                        [f"tests.test_one.{name}"], PATTERN
+                    )
+                    validate_test_labels(labels)
+
+
+class TestFocusedDjangoDispatch(unittest.TestCase):
+    def test_prepares_sample_and_regular_labels(self):
+        sample = "example.sample.tests"
+        pattern = compile_test_label_pattern(
+            module_roots=("example.tests",), exact_modules=(sample,)
+        )
+        for label, expected_mode in (
+            ("example.tests.test_one.TestCase", None),
+            ("example.sample.tests.TestCase", "1"),
+        ):
+            with self.subTest(label=label):
+                with patch.dict(os.environ), patch.object(sys, "argv", ["runtests.py"]):
+                    os.environ.pop("SAMPLE_APP", None)
+                    labels = prepare_focused_django_tests(
+                        ["--noinput", label], pattern, (sample,), ("--noinput",)
+                    )
+                    self.assertEqual([match.group(0) for match in labels], [label])
+                    self.assertEqual(os.environ.get("SAMPLE_APP"), expected_mode)
+                    self.assertEqual(
+                        sys.argv, ["runtests.py", "test", label, "--noinput"]
+                    )
+
+    def test_rejects_invalid_or_mixed_labels_without_changing_process_state(self):
+        sample = "example.sample.tests"
+        pattern = compile_test_label_pattern(
+            module_roots=("example.tests",), exact_modules=(sample,)
+        )
+        for arguments in (
+            [],
+            ["--unsupported"],
+            ["example.sample.tests.TestCase", "example.tests.test_one.TestCase"],
+        ):
+            with self.subTest(arguments=arguments):
+                with patch.dict(os.environ), patch.object(sys, "argv", ["runtests.py"]):
+                    os.environ.pop("SAMPLE_APP", None)
+                    with self.assertRaises(InvalidTestArgument):
+                        prepare_focused_django_tests(arguments, pattern, (sample,))
+                    self.assertIsNone(os.environ.get("SAMPLE_APP"))
+                    self.assertEqual(sys.argv, ["runtests.py"])
+
+    def test_regular_labels_clear_inherited_sample_mode(self):
+        pattern = compile_test_label_pattern(module_roots=("example.tests",))
+        with patch.dict(os.environ, {"SAMPLE_APP": "1"}), patch.object(
+            sys, "argv", ["runtests.py"]
+        ):
+            prepare_focused_django_tests(["example.tests.test_one.TestCase"], pattern)
+            self.assertIsNone(os.environ.get("SAMPLE_APP"))
+
+
+class TestFocusedPytestDispatch(unittest.TestCase):
+    def test_prepares_pytest_nodes_and_flags(self):
+        pattern = compile_test_label_pattern(module_roots=("example.tests",))
+        labels, flags = parse_test_arguments(
+            [
+                "example.tests.test_websockets.TestSocket.test_connect",
+                "--failfast",
+                "--noinput",
+            ],
+            pattern,
+            ("--failfast", "--noinput"),
+        )
+        with patch.object(sys, "argv", ["runtests.py", "test", "old"]):
+            nodes = prepare_focused_pytest_tests(
+                labels,
+                flags,
+                {"example.tests.test_websockets": "example/tests/test_websockets.py"},
+            )
+            self.assertEqual(
+                nodes,
+                ["example/tests/test_websockets.py::TestSocket::test_connect", "-x"],
+            )
+            self.assertEqual(sys.argv, ["runtests.py", "test"])
+
+    def test_rejects_mixed_runners_and_non_test_classes(self):
+        pattern = compile_test_label_pattern(module_roots=("example.tests",))
+        modules = {"example.tests.test_websockets": "example/tests/test_websockets.py"}
+        for arguments in (
+            ["example.tests.test_websockets", "example.tests.test_other"],
+            ["example.tests.test_websockets.NotATest"],
+        ):
+            with self.subTest(arguments=arguments):
+                labels, flags = parse_test_arguments(arguments, pattern)
+                with patch.object(sys, "argv", ["runtests.py", "test"]):
+                    with self.assertRaises(InvalidTestArgument):
+                        prepare_focused_pytest_tests(labels, flags, modules)
+
+    def test_leaves_django_labels_untouched(self):
+        pattern = compile_test_label_pattern(module_roots=("example.tests",))
+        labels, flags = parse_test_arguments(["example.tests.test_other"], pattern)
+        with patch.object(sys, "argv", ["runtests.py", "test", "label"]):
+            self.assertIsNone(prepare_focused_pytest_tests(labels, flags, {}))
+            self.assertEqual(sys.argv, ["runtests.py", "test", "label"])
+
+    def test_rejects_unsupported_pytest_flags_without_changing_arguments(self):
+        pattern = compile_test_label_pattern(module_roots=("example.tests",))
+        labels, _ = parse_test_arguments(["example.tests.test_websockets"], pattern)
+        modules = {"example.tests.test_websockets": "example/tests/test_websockets.py"}
+        with patch.object(sys, "argv", ["runtests.py", "test", "label"]):
+            with self.assertRaises(InvalidTestArgument):
+                prepare_focused_pytest_tests(labels, ["--keepdb"], modules)
+            self.assertEqual(sys.argv, ["runtests.py", "test", "label"])

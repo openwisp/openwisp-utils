@@ -4,10 +4,22 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from openwisp_utils.releaser.recovery import Recovery, ReleaseCheckout
 
 
 @pytest.fixture
 def project_dir(tmp_path, monkeypatch):
+    # Tests create real Git repositories and must not inherit a caller's
+    # repository overrides, such as those present in a Git hook.
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_COMMON_DIR",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -164,17 +176,46 @@ def create_version_file():
 
 
 @pytest.fixture
-def mock_all(mocker):
-    """A master fixture to mock all external dependencies of the release script."""
-    git_command_results = {
-        ("git", "rev-parse", "--abbrev-ref", "HEAD"): MagicMock(
-            stdout="main", check_returncode=True
-        ),
-    }
-    default_mock = MagicMock(stdout="", stderr="", check_returncode=True)
+def mock_checkout(mocker):
+    checkout_class = mocker.patch("openwisp_utils.releaser.release.ReleaseCheckout")
+    checkout_class.root.return_value = Path.cwd()
+    checkout = checkout_class.return_value
+    checkout.expected = ["main", "base-tip"]
+    checkout.sync_branch.return_value = "base-tip"
+    checkout.recovery = Recovery()
+    checkout.edit.side_effect = lambda step, edit, **kwargs: (edit(), "file-diff")
+    checkout.fingerprint.return_value = "file-diff"
+    checkout.create_branch.return_value = ["release/1.3.0", "base-tip"]
+    checkout.commit.return_value = "release-commit"
+    checkout.tag.return_value = checkout.local_ref.return_value = "tag-object"
+    checkout.remote_ref.side_effect = lambda ref: (
+        "tag-object" if ref.startswith("refs/tags/") else "release-commit"
+    )
 
-    def subprocess_side_effect(command, *args, **kwargs):
-        return git_command_results.get(tuple(command), default_mock)
+    def review(step, path, review_files, format_changelog, read_notes):
+        review_files()
+        format_changelog(path)
+        return read_notes(), "reviewed-diff"
+
+    checkout.review.side_effect = review
+    checkout.open_pr.side_effect = lambda *args: ReleaseCheckout.open_pr(
+        checkout, *args
+    )
+    return checkout
+
+
+@pytest.fixture
+def mock_all(mocker, mock_checkout, tmp_path, monkeypatch):
+    """A master fixture to mock all external dependencies of the release script."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    mocker.patch("openwisp_utils.releaser.recovery._origin", return_value="remote")
+    mocker.patch(
+        "openwisp_utils.releaser.release.get_origin_repo", return_value="test/repo"
+    )
+    mocker.patch(
+        "openwisp_utils.releaser.release.Recovery.find",
+        return_value=mock_checkout.recovery,
+    )
 
     mock_q_confirm = mocker.patch("openwisp_utils.releaser.release.questionary.confirm")
     mock_q_confirm.return_value.ask.return_value = True
@@ -193,9 +234,9 @@ def mock_all(mocker):
     )
 
     mocks = {
-        "subprocess": mocker.patch(
-            "openwisp_utils.releaser.release.subprocess.run",
-            side_effect=subprocess_side_effect,
+        "current_branch": mocker.patch(
+            "openwisp_utils.releaser.release.get_current_branch",
+            return_value="main",
         ),
         "GitHub": mocker.patch("openwisp_utils.releaser.release.GitHub"),
         "time": mocker.patch("openwisp_utils.releaser.release.time.sleep"),
@@ -217,6 +258,9 @@ def mock_all(mocker):
         "format_file": mocker.patch(
             "openwisp_utils.releaser.release.format_file_with_docstrfmt"
         ),
+        "format_review": mocker.patch(
+            "openwisp_utils.releaser.release._call_docstrfmt"
+        ),
         "check_prerequisites": mocker.patch(
             "openwisp_utils.releaser.release.check_prerequisites"
         ),
@@ -230,7 +274,6 @@ def mock_all(mocker):
         "get_release_block_from_file": mocker.patch(
             "openwisp_utils.releaser.release.get_release_block_from_file"
         ),
-        "_git_command_map": git_command_results,
         "questionary_confirm": mock_q_confirm,
         "questionary_text": mock_q_text,
         "questionary_select": mock_q_select,
@@ -242,7 +285,11 @@ def mock_all(mocker):
 
     mock_gh_instance = mocks["GitHub"].return_value
     mock_gh_instance.create_pr.side_effect = ["http://pr.url/1", "http://pr.url/2"]
-    mock_gh_instance.is_pr_merged.return_value = True
+    mock_gh_instance.find_pr.return_value = None
+    mock_gh_instance.find_release.return_value = None
+    mock_gh_instance.tag_object.return_value = "tag-object"
+    mock_gh_instance.merged_commit.return_value = "merge-commit"
+    mock_gh_instance.create_release.return_value = "http://release.url/1"
 
     mock_config = {
         "repo": "test/repo",
