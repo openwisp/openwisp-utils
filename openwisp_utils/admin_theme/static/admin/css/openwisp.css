@@ -580,8 +580,19 @@ select {
   padding: 15px;
   box-sizing: border-box;
 }
+#main .inline-group .tabular tr.has_original td {
+  vertical-align: baseline;
+}
 #main .inline-group .tabular td.original p {
+  position: relative;
+  left: 20px;
+  float: left;
+  width: 0;
   height: auto;
+  margin: 0 0 1.75rem;
+  padding: 0;
+  overflow: visible;
+  white-space: nowrap;
 }
 #main .inline-group thead th {
   background: transparent;
