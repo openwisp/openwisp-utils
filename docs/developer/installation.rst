@@ -130,8 +130,10 @@ This extra provides a centrally maintained dependency constraint without
 changing the base installation requirements. It is also included in
 ``openwisp-utils[all]``.
 
-Downstream packages can adopt the extra once a compatible openwisp-utils
-version has been released.
+After a compatible openwisp-utils release, replace the direct
+django-reversion requirement with the extra. Existing 6.4.x constraints
+can still be resolved during migration. For new installations, use
+django-reversion 6.5.2 or later for the ``VersionAdmin`` permission fixes.
 
 Alternative Sources
 -------------------
