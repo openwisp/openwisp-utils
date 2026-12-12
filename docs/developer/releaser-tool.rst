@@ -60,11 +60,16 @@ Usage
 -----
 
 Navigate to the root directory of the project you want to release and run
-the following command:
+the following command.
 
 .. code-block:: shell
 
     python -m openwisp_utils.releaser
+
+.. note::
+
+    Start from the release base branch with no tracked changes in the
+    working tree or index.
 
 The Interactive Workflow
 ------------------------
@@ -91,11 +96,13 @@ are discarded. You can review the generated notes before the releaser
 modifies any files. On an old stable branch, only tags reachable from that
 branch determine the changelog range.
 
-If your Markdown changelog contains fenced code, save and remove the full
-blocks before running the release. Restore them during file review and
-check the published notes. If this blocks the alpha bump, open a pull
-request with the version, changelog, and any npm lockfile updates. Port
-release notes manually if the destination changelog contains fenced code.
+If your Markdown changelog contains fenced code, remove the fences or
+replace the examples with indented code blocks and commit the change on
+the release base before running the releaser. You can restore the original
+examples during file review. If fenced code blocks the alpha bump, open a
+pull request with the version, changelog, and any npm lockfile updates.
+Port release notes manually if the destination changelog contains fenced
+code.
 
 **3. Resilient Error Handling** If creating a pull request or publishing a
 GitHub release fails, the tool prompts you to **Retry**, **Skip** the step
@@ -111,10 +118,11 @@ Summary of Automated Steps
 Once you confirm the change log, the tool automates the rest of the
 process:
 
-1. Updates the version number in the detected version file.
-2. Writes the new release notes to your ``CHANGES.rst`` or ``CHANGES.md``
-   file.
-3. Creates a ``release/<version>`` branch and commits the changes.
+1. Creates a ``release/<version>`` branch.
+2. Updates the version and writes the release notes to ``CHANGES.rst`` or
+   ``CHANGES.md``.
+3. Lets you make final edits, then saves the reviewed notes and commits
+   the changes.
 4. Pushes the new branch to GitHub.
 5. Creates a pull request and waits for you to merge it.
 6. Once merged, it creates and pushes a signed git tag.
@@ -127,3 +135,16 @@ process:
 
 GitHub release descriptions are normalized without paragraph wrapping
 before submission. This does not modify the changelog file.
+
+Resuming an Interrupted Release
+-------------------------------
+
+The releaser can resume interrupted operations using data stored in
+``$XDG_STATE_HOME/openwisp-releaser/`` (by default,
+``~/.local/state/openwisp-releaser/``).
+
+To start over, select no at the resume prompt. You may need to remove
+existing branches, pull requests, and tags yourself.
+
+Do not edit release files while the releaser is processing them, because
+concurrent changes may be overwritten.

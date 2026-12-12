@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+from urllib.parse import urlsplit
 
 from setuptools import find_packages
 
@@ -217,26 +218,27 @@ PACKAGE_VERSION_HANDLERS = {
 }
 
 
-def load_config(*, open_file=None):
-    """Loads configuration from project files and git."""
-    config = {}
-    open_file = open_file or open
-
+def get_origin_repo():
+    """Return the GitHub repository name without transport credentials."""
     try:
         origin_url = (
             subprocess.check_output(["git", "remote", "get-url", "origin"])
             .decode("utf-8")
             .strip()
         )
-        repo_path = origin_url.removesuffix(".git").rstrip("/")
-        # SSH URLs
-        if repo_path.startswith("git@"):
-            config["repo"] = repo_path.split(":")[-1]
-        # HTTPS URLs
+        if "://" in origin_url:
+            repo_path = urlsplit(origin_url).path
         else:
-            config["repo"] = "/".join(repo_path.split("/")[-2:])
+            repo_path = origin_url.rsplit(":", 1)[-1]
+        return "/".join(repo_path.rstrip("/").removesuffix(".git").split("/")[-2:])
     except (subprocess.CalledProcessError, FileNotFoundError):
-        config["repo"] = None
+        return None
+
+
+def load_config(*, open_file=None):
+    """Loads configuration from project files and git."""
+    config = {"repo": get_origin_repo()}
+    open_file = open_file or open
     config["version_path"] = None
     config["CURRENT_VERSION"] = None
     config["package_type"] = get_package_type_from_setup()

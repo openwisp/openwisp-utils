@@ -3,6 +3,7 @@ import sys
 
 import requests
 from openwisp_utils.releaser.release import main
+from openwisp_utils.releaser.utils import SkipSignal
 
 if __name__ == "__main__":
     try:
@@ -14,7 +15,8 @@ if __name__ == "__main__":
         subprocess.CalledProcessError,
         requests.RequestException,
         RuntimeError,
-        FileNotFoundError,
+        OSError,
+        SkipSignal,
     ) as e:
         print(f"\n❌ An error occurred: {e}", file=sys.stderr)
         if isinstance(e, subprocess.CalledProcessError):
