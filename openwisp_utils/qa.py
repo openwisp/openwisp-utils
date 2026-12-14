@@ -227,8 +227,19 @@ def check_pending_migrations(modules=""):
     """
     from django.conf import settings
     from django.core.management import call_command
+    from django.db import connections
 
-    for database in settings.DATABASES.values():
+    # close open connections first: they would keep using the database on
+    # disk, and Django ignores close() once NAME is ":memory:"
+    connections.close_all()
+    original_names = {}
+    for alias, database in settings.DATABASES.items():
         if database["ENGINE"].endswith(("sqlite3", "spatialite")):
+            original_names[alias] = database["NAME"]
             database["NAME"] = ":memory:"
-    call_command("makemigrations", "--dry-run", *modules.split())
+    try:
+        call_command("makemigrations", "--dry-run", *modules.split(), skip_checks=False)
+    finally:
+        connections.close_all()
+        for alias, name in original_names.items():
+            settings.DATABASES[alias]["NAME"] = name
