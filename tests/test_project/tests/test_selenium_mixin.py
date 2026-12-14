@@ -209,6 +209,30 @@ class TestSeleniumMixinWaitHelpers(SimpleTestCase):
             By.CSS_SELECTOR, ".messagelist .success", 1, driver
         )
 
+    def test_login_checks_destination_readiness_after_redirect(self):
+        helper = Mock()
+        helper.live_server_url = "http://localhost"
+        driver = Mock()
+        driver.current_url = "http://localhost/admin/login/"
+        readiness_urls = []
+        helper._wait_until_page_ready.side_effect = lambda **kwargs: (
+            readiness_urls.append(kwargs["driver"].current_url)
+        )
+
+        def complete_redirect(condition, timeout, driver):
+            self.assertEqual(condition(driver), False)
+            driver.current_url = "http://localhost/admin/"
+            self.assertEqual(condition(driver), True)
+
+        helper.wait_until.side_effect = complete_redirect
+        SeleniumTestMixin.login(
+            helper, username="admin", password="password", driver=driver
+        )
+        self.assertEqual(
+            readiness_urls,
+            ["http://localhost/admin/login/", "http://localhost/admin/"],
+        )
+
 
 class TestSerializeDbConnectionLifecycle(SimpleTestCase):
     def setUp(self):
