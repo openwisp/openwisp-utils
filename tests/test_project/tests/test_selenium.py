@@ -687,6 +687,7 @@ class TestAutocompleteFilter(
             "element.remove();"
             "return background;"
         )
+        self.assertNotEqual(selected_background, "rgba(0, 0, 0, 0)")
         self.assertEqual(
             highlighted_option.value_of_css_property("background-color"),
             selected_background,
