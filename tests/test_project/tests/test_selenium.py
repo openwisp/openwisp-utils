@@ -1,4 +1,5 @@
 from unittest import expectedFailure
+from unittest.mock import Mock, patch
 
 from channels.testing import ChannelsLiveServerTestCase
 from django.test import tag
@@ -972,6 +973,32 @@ class TestChromeSeleniumHelpers(SeleniumTestMixin, ChannelsLiveServerTestCase):
         self.assertEqual(self.get_browser_logs(), [])
         self.web_driver.execute_script('console.log("test")')
         self.assertEqual(len(self.get_browser_logs()), 1)
+
+    def test_login_waits_for_redirect_before_next_navigation(self):
+        """Keep the old login document complete while its submission is pending."""
+        find_element = self.find_element
+
+        def find_with_delayed_submit(*args, **kwargs):
+            element = find_element(*args, **kwargs)
+            if kwargs.get("value") == '//input[@type="submit"]':
+                submit = Mock(wraps=element)
+                submit.click.side_effect = lambda: self.web_driver.execute_script(
+                    "const form = arguments[0].form; "
+                    "window.setTimeout(() => form.requestSubmit(), 300);",
+                    element,
+                )
+                return submit
+            return element
+
+        self.assertEqual(self.web_driver.capabilities["pageLoadStrategy"], "eager")
+        with patch.object(self, "find_element", side_effect=find_with_delayed_submit):
+            self.login(driver=self.web_driver)
+        self.assertEqual(self.web_driver.current_url, f"{self.live_server_url}/admin/")
+        self.open(reverse("admin:auth_user_changelist"))
+        self.assertEqual(
+            self.web_driver.current_url,
+            f"{self.live_server_url}{reverse('admin:auth_user_changelist')}",
+        )
 
 
 @tag("selenium_tests")

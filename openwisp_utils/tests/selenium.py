@@ -376,6 +376,13 @@ class SeleniumTestMixin:
             self.find_element(
                 by=By.XPATH, value='//input[@type="submit"]', driver=driver
             ).click()
+            # The login page can still report ready before the form redirects.
+            # Wait for the browser to navigate away from the login page.
+            self.wait_until(
+                lambda current_driver: "admin/login" not in current_driver.current_url,
+                timeout=5,
+                driver=driver,
+            )
         self._wait_until_page_ready(driver=driver)
 
     def logout(self, driver=None):
