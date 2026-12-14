@@ -39,9 +39,7 @@ django.jQuery(document).ready(function () {
         .parent()
         .siblings()
         .last(),
-      dropDownContainer = django
-        .jQuery(optionsContainer)
-        .find(".select2-container--open")[1];
+      dropDownContainer = django.jQuery(".select2-container--open").last();
     django.jQuery(optionsContainer).css("min-height", "14.75rem");
     django.jQuery(dropDownContainer).appendTo(optionsContainer);
     django.jQuery(dropDownContainer).removeAttr("style");
