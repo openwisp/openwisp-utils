@@ -2,8 +2,7 @@ import importlib
 import os
 import sys
 from types import ModuleType
-from unittest import TestResult, TestSuite, skip
-from unittest import mock
+from unittest import TestResult, TestSuite, mock, skip
 from unittest.mock import Mock
 
 from django.conf import settings
@@ -359,9 +358,7 @@ class TestBrowserLogEnvironmentVariable(SimpleTestCase):
     def test_chrome_uses_a_logging_service_when_browser_log_is_set(self):
         with mock.patch.dict(os.environ, {"BROWSER_LOG": "1"}), mock.patch.object(
             selenium_module.webdriver, "ChromeService"
-        ) as service, mock.patch.object(
-            selenium_module.webdriver, "Chrome"
-        ) as chrome:
+        ) as service, mock.patch.object(selenium_module.webdriver, "Chrome") as chrome:
             SeleniumTestMixin.get_chrome_webdriver()
         service.assert_called_once_with(log_output="chromedriver.log")
         self.assertIs(chrome.call_args.kwargs["service"], service.return_value)
@@ -369,9 +366,7 @@ class TestBrowserLogEnvironmentVariable(SimpleTestCase):
     def test_chrome_passes_no_service_without_browser_log(self):
         with mock.patch.dict(os.environ, {"BROWSER_LOG": ""}), mock.patch.object(
             selenium_module.webdriver, "ChromeService"
-        ) as service, mock.patch.object(
-            selenium_module.webdriver, "Chrome"
-        ) as chrome:
+        ) as service, mock.patch.object(selenium_module.webdriver, "Chrome") as chrome:
             SeleniumTestMixin.get_chrome_webdriver()
         service.assert_not_called()
         self.assertNotIn("service", chrome.call_args.kwargs)
