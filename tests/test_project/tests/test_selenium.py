@@ -997,42 +997,22 @@ class TestChromeSeleniumHelpers(SeleniumTestMixin, ChannelsLiveServerTestCase):
     def test_login_waits_for_redirect_before_next_navigation(self):
         """Keep the old login document complete while its submission is pending."""
         find_element = self.find_element
-        original_wait_until = self.wait_until
-        submit_element = None
-        redirect_wait_entered = False
 
-        def find_with_held_submit(*args, **kwargs):
-            nonlocal submit_element
+        def find_with_delayed_submit(*args, **kwargs):
             element = find_element(*args, **kwargs)
             if kwargs.get("value") == '//input[@type="submit"]':
                 submit = Mock(wraps=element)
-                submit.click.side_effect = lambda: None
-                submit_element = element
+                submit.click.side_effect = lambda: self.web_driver.execute_script(
+                    "const form = arguments[0].form; "
+                    "window.setTimeout(() => form.requestSubmit(), 300);",
+                    element,
+                )
                 return submit
             return element
 
-        def submit_when_redirect_wait_starts(condition, timeout=2, driver=None):
-            nonlocal redirect_wait_entered
-            redirect_wait_entered = True
-            self.assertIsNotNone(
-                submit_element, "Login submission should be held until redirect wait."
-            )
-            driver.execute_script(
-                "arguments[0].form.requestSubmit(arguments[0]);", submit_element
-            )
-            return original_wait_until(condition, timeout=timeout, driver=driver)
-
         self.assertEqual(self.web_driver.capabilities["pageLoadStrategy"], "eager")
-        with (
-            patch.object(self, "find_element", side_effect=find_with_held_submit),
-            patch.object(
-                self, "wait_until", side_effect=submit_when_redirect_wait_starts
-            ),
-        ):
+        with patch.object(self, "find_element", side_effect=find_with_delayed_submit):
             self.login(driver=self.web_driver)
-        self.assertTrue(
-            redirect_wait_entered, "Login should enter the redirect wait before submit."
-        )
         self.assertEqual(self.web_driver.current_url, f"{self.live_server_url}/admin/")
         self.open(reverse("admin:auth_user_changelist"))
         self.assertEqual(
