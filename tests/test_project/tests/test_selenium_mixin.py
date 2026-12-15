@@ -1,13 +1,16 @@
 import importlib
+import os
 import sys
 from types import ModuleType
 from unittest import TestResult, TestSuite, skip
+from unittest import mock
 from unittest.mock import Mock
 
 from django.conf import settings
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import SimpleTestCase
 from django.test.runner import RemoteTestRunner
+from openwisp_utils.tests import selenium as selenium_module
 from openwisp_utils.tests.selenium import SeleniumTestMixin
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
@@ -350,3 +353,37 @@ class TestSpatiaLiteFindLibraryMemoization(SimpleTestCase):
                 sys.modules.pop(spatialite_base_module_path, None)
             else:
                 sys.modules[spatialite_base_module_path] = original_spatialite_base
+
+
+class TestBrowserLogEnvironmentVariable(SimpleTestCase):
+    def test_chrome_uses_a_logging_service_when_browser_log_is_set(self):
+        with mock.patch.dict(os.environ, {"BROWSER_LOG": "1"}), mock.patch.object(
+            selenium_module.webdriver, "ChromeService"
+        ) as service, mock.patch.object(
+            selenium_module.webdriver, "Chrome"
+        ) as chrome:
+            SeleniumTestMixin.get_chrome_webdriver()
+        service.assert_called_once_with(log_output="chromedriver.log")
+        self.assertIs(chrome.call_args.kwargs["service"], service.return_value)
+
+    def test_chrome_passes_no_service_without_browser_log(self):
+        with mock.patch.dict(os.environ, {"BROWSER_LOG": ""}), mock.patch.object(
+            selenium_module.webdriver, "ChromeService"
+        ) as service, mock.patch.object(
+            selenium_module.webdriver, "Chrome"
+        ) as chrome:
+            SeleniumTestMixin.get_chrome_webdriver()
+        service.assert_not_called()
+        self.assertNotIn("service", chrome.call_args.kwargs)
+
+    def test_firefox_uses_a_logging_service_for_browser_log_and_gecko_log(self):
+        for env in ({"BROWSER_LOG": "1"}, {"GECKO_LOG": "1"}):
+            with self.subTest(env=env), mock.patch.dict(
+                os.environ, env
+            ), mock.patch.object(
+                selenium_module.webdriver, "FirefoxService"
+            ) as service, mock.patch.object(
+                selenium_module.webdriver, "Firefox"
+            ):
+                SeleniumTestMixin.get_firefox_webdriver()
+            service.assert_called_once_with(log_output="geckodriver.log")

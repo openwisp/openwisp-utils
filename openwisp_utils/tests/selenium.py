@@ -214,10 +214,10 @@ class SeleniumTestMixin:
             "moz:firefoxOptions", {"args": ["--marionette-port", free_port()]}
         )
         kwargs = dict(options=options)
-        # Optional: Store logs in a file
-        # Pass GECKO_LOG=1 when running tests
-        GECKO_LOG = os.environ.get("GECKO_LOG", None)
-        if GECKO_LOG:
+        # Optional: Store logs in a file.
+        # Pass BROWSER_LOG=1 when running tests. GECKO_LOG is kept as a
+        # Firefox-only alias for backwards compatibility.
+        if os.environ.get("BROWSER_LOG") or os.environ.get("GECKO_LOG"):
             kwargs["service"] = webdriver.FirefoxService(log_output="geckodriver.log")
         web_driver = webdriver.Firefox(**kwargs)
         # Firefox does not support the WebDriver.get_log API. Capture console
@@ -277,8 +277,14 @@ class SeleniumTestMixin:
         # generate a unique port for each browser instance.
         options.add_argument(f"--remote-debugging-port={free_port()}")
         options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+        kwargs = {}
+        # Optional: Store logs in a file.
+        # Pass BROWSER_LOG=1 when running tests.
+        if os.environ.get("BROWSER_LOG"):
+            kwargs["service"] = webdriver.ChromeService(log_output="chromedriver.log")
         return webdriver.Chrome(
             options=options,
+            **kwargs,
         )
 
     def setUp(self):

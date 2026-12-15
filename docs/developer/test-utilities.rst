@@ -251,8 +251,9 @@ Applies a number of settings by default to improve test reliability.
 
   - Uses the ``GECKO_BIN`` environment variable to specify a custom
     Firefox binary location.
-  - Uses the ``GECKO_LOG`` environment variable to enable GeckoDriver
-    logging to ``geckodriver.log``.
+  - Uses the ``BROWSER_LOG`` environment variable to enable GeckoDriver
+    logging to ``geckodriver.log``. ``GECKO_LOG`` is still honored as a
+    Firefox-only alias.
   - Uses ``page_load_strategy = "eager"`` to start interacting with the
     page before it's fully loaded.
   - Disables hardware acceleration for improved stability
@@ -273,6 +274,8 @@ Applies a number of settings by default to improve test reliability.
   - Adds flags: ``--ignore-certificate-errors``, ``--no-sandbox``,
     ``--disable-gpu``, ``--disable-dev-shm-usage``,
     ``--disable-features=VizDisplayCompositor``.
+  - Uses the ``BROWSER_LOG`` environment variable to enable ChromeDriver
+    logging to ``chromedriver.log``.
   - Uses a free remote debugging port to support parallel test execution.
   - Enables browser logging with ``goog:loggingPrefs`` to retrieve console
     logs via ``get_browser_logs()``.
