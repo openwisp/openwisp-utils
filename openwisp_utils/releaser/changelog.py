@@ -8,11 +8,21 @@ import tempfile
 
 import questionary
 
-from .constants import ISSUE_REFERENCE_KEYWORDS, MARKDOWN_HEADING
-from .utils import _call_docstrfmt
+from .constants import ISSUE_REFERENCE_KEYWORDS, MAIN_BRANCHES, MARKDOWN_HEADING
+from .utils import (
+    _call_docstrfmt,
+    branch_exists,
+    get_current_branch,
+    remote_branch_exists,
+)
 
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
+FEATURE_TAG_PATTERN = re.compile(r"v?(\d+)\.(\d+)\.0")
+CHERRY_PICK_PATTERN = re.compile(
+    r"^\(cherry picked from commit ([0-9a-f]{7,40})\)$",
+    re.IGNORECASE | re.MULTILINE,
+)
 # After docstrfmt, '=' starts a parent-level section and '-' starts a sibling
 # release-level section. Leave any explicit targets attached to their heading.
 RST_HEADING_START = r"\n\n(?:\.\. _[^\n]+:[ \t]*\n\n)*\S[^\n]*\n"
@@ -56,6 +66,129 @@ def find_cliff_config():
         return None
 
 
+def _get_latest_feature_release_tag():
+    result = subprocess.run(
+        ["git", "tag", "--merged", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    latest = None
+    for tag in result.stdout.splitlines():
+        tag = tag.strip()
+        match = FEATURE_TAG_PATTERN.fullmatch(tag)
+        if not match:
+            continue
+        version = (int(match.group(1)), int(match.group(2)))
+        if latest is None or version > latest[0]:
+            branch = f"{match.group(1)}.{match.group(2)}"
+            latest = (version, tag, branch)
+    if latest is None:
+        return None, None
+    return latest[1], latest[2]
+
+
+def _get_stable_branch_ref(branch_name):
+    remote_ref = f"refs/remotes/origin/{branch_name}"
+    origin = subprocess.run(
+        ["git", "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if origin.returncode == 0:
+        try:
+            if remote_branch_exists(branch_name):
+                subprocess.run(
+                    [
+                        "git",
+                        "fetch",
+                        "--no-tags",
+                        "origin",
+                        f"refs/heads/{branch_name}:{remote_ref}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=30,
+                    check=True,
+                )
+        except (
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+            RuntimeError,
+        ) as error:
+            print(
+                f"Warning: Failed to fetch stable branch '{branch_name}': {error}",
+                file=sys.stderr,
+            )
+    result = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", remote_ref],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if result.returncode > 1:
+        raise subprocess.CalledProcessError(result.returncode, result.args)
+    if result.returncode == 0:
+        return f"origin/{branch_name}"
+    if branch_exists(branch_name):
+        return branch_name
+    return None
+
+
+def get_backported_commits():
+    try:
+        if get_current_branch() not in MAIN_BRANCHES:
+            return []
+        latest_tag, stable_branch = _get_latest_feature_release_tag()
+        if not latest_tag:
+            return []
+        stable_ref = _get_stable_branch_ref(stable_branch)
+        if not stable_ref:
+            return []
+        result = subprocess.run(
+            ["git", "log", "--format=%B", f"^{latest_tag}", stable_ref],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+    except subprocess.CalledProcessError as error:
+        print(
+            f"Warning: Failed to detect backported commits: {error}",
+            file=sys.stderr,
+        )
+        return []
+    commits = []
+    for match in CHERRY_PICK_PATTERN.finditer(result.stdout):
+        commit_hash = match.group(1).lower()
+        if len(commit_hash) < 40:
+            resolved = subprocess.run(
+                [
+                    "git",
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    f"{commit_hash}^{{commit}}",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            if resolved.returncode != 0 or len(resolved.stdout.strip()) != 40:
+                print(
+                    f"Warning: Could not resolve cherry-picked commit '{commit_hash}'.",
+                    file=sys.stderr,
+                )
+                continue
+            commit_hash = resolved.stdout.strip()
+        if commit_hash not in commits:
+            commits.append(commit_hash)
+    return commits
+
+
 def run_git_cliff(version=None, *, pull=True):
     """Runs git-cliff for untagged commits on the current branch."""
     config_path = find_cliff_config()
@@ -86,6 +219,8 @@ def run_git_cliff(version=None, *, pull=True):
             "--config",
             config_path,
         ]
+        for commit_hash in get_backported_commits():
+            cmd.extend(["--skip-commit", commit_hash])
         if version:
             cmd.extend(["--tag", version])
 

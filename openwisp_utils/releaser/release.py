@@ -16,6 +16,7 @@ from openwisp_utils.releaser.changelog import (
     update_changelog_file,
 )
 from openwisp_utils.releaser.config import get_origin_repo, load_config
+from openwisp_utils.releaser.constants import MAIN_BRANCHES
 from openwisp_utils.releaser.github import GitHub
 from openwisp_utils.releaser.recovery import Recovery, ReleaseCheckout, state_directory
 from openwisp_utils.releaser.utils import (
@@ -36,8 +37,6 @@ from openwisp_utils.releaser.version import (
     get_current_version,
     supports_alpha,
 )
-
-MAIN_BRANCHES = ["master", "main"]
 
 
 def check_prerequisites(config=None):

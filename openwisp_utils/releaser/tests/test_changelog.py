@@ -3,14 +3,17 @@ import re
 import shutil
 import subprocess
 import tempfile
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import MagicMock, call, mock_open, patch
 
 import pytest
 from docutils import nodes
 from docutils.core import publish_doctree
 from openwisp_utils.releaser.changelog import (
+    _get_latest_feature_release_tag,
+    _get_stable_branch_ref,
     find_cliff_config,
     format_rst_block,
+    get_backported_commits,
     get_release_block_from_file,
     process_changelog,
     run_git_cliff,
@@ -391,9 +394,12 @@ def test_run_git_cliff_no_config(mock_find_config):
         run_git_cliff()
 
 
+@patch("openwisp_utils.releaser.changelog.get_backported_commits", return_value=[])
 @patch("openwisp_utils.releaser.changelog.find_cliff_config", return_value="path")
 @patch("subprocess.run")
-def test_run_git_cliff_file_not_found(mock_run, mock_find_config):
+def test_run_git_cliff_file_not_found(
+    mock_run, mock_find_config, mock_get_backported_commits
+):
     # First call (git pull --tags) succeeds, second call (git cliff) raises FileNotFoundError
     mock_run.side_effect = [
         subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
@@ -403,9 +409,12 @@ def test_run_git_cliff_file_not_found(mock_run, mock_find_config):
         run_git_cliff()
 
 
+@patch("openwisp_utils.releaser.changelog.get_backported_commits", return_value=[])
 @patch("openwisp_utils.releaser.changelog.find_cliff_config", return_value="path")
 @patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "cmd"))
-def test_run_git_cliff_called_process_error(mock_run, mock_find_config):
+def test_run_git_cliff_called_process_error(
+    mock_run, mock_find_config, mock_get_backported_commits
+):
     with pytest.raises(SystemExit):
         run_git_cliff()
 
@@ -632,12 +641,15 @@ def test_find_cliff_config_generic_exception(mock_as_file):
     assert find_cliff_config() is None
 
 
+@patch("openwisp_utils.releaser.changelog.get_backported_commits", return_value=[])
 @patch(
     "openwisp_utils.releaser.changelog.find_cliff_config",
     return_value="path/to/cliff.toml",
 )
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
-def test_run_git_cliff_with_version_tag(mock_subprocess_run, mock_find_config):
+def test_run_git_cliff_with_version_tag(
+    mock_subprocess_run, mock_find_config, mock_get_backported_commits
+):
     """Tests the `--tag` argument extension in `run_git_cliff`."""
     mock_subprocess_run.return_value = subprocess.CompletedProcess(
         args=[], returncode=0, stdout="Changelog content", stderr=""
@@ -647,12 +659,15 @@ def test_run_git_cliff_with_version_tag(mock_subprocess_run, mock_find_config):
     assert "--tag" in executed_cmd and "1.0.0" in executed_cmd
 
 
+@patch("openwisp_utils.releaser.changelog.get_backported_commits", return_value=[])
 @patch(
     "openwisp_utils.releaser.changelog.find_cliff_config",
     return_value="path/to/cliff.toml",
 )
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
-def test_run_git_cliff_calls_git_pull_tags(mock_subprocess_run, mock_find_config):
+def test_run_git_cliff_calls_git_pull_tags(
+    mock_subprocess_run, mock_find_config, mock_get_backported_commits
+):
     """Tests that `git pull --tags` is executed before running git-cliff."""
     # Mock the subprocess.run to return different results for different calls
     mock_subprocess_run.return_value = subprocess.CompletedProcess(
@@ -674,6 +689,7 @@ def test_run_git_cliff_calls_git_pull_tags(mock_subprocess_run, mock_find_config
     )
 
 
+@patch("openwisp_utils.releaser.changelog.get_backported_commits", return_value=[])
 @patch(
     "openwisp_utils.releaser.changelog.find_cliff_config",
     return_value="path/to/cliff.toml",
@@ -681,7 +697,7 @@ def test_run_git_cliff_calls_git_pull_tags(mock_subprocess_run, mock_find_config
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
 @patch("builtins.print")
 def test_run_git_cliff_git_pull_tags_fails(
-    mock_print, mock_subprocess_run, mock_find_config
+    mock_print, mock_subprocess_run, mock_find_config, mock_get_backported_commits
 ):
     """Tests that `git pull --tags` failure is handled gracefully and git-cliff still runs."""
     # First call (git pull --tags) fails, second call (git cliff) succeeds
@@ -699,6 +715,452 @@ def test_run_git_cliff_git_pull_tags_fails(
     call_args = mock_print.call_args[0][0]
     assert "Warning: Failed to pull tags:" in call_args
     assert "Network error" in call_args
+
+
+def _completed_process(returncode=0, stdout=""):
+    return subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=""
+    )
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ("1.1.0\n1.2.0\n2.0.0\n", ("2.0.0", "2.0")),
+        ("v1.0.0\nv1.1.0\n", ("v1.1.0", "1.1")),
+        ("26.08.0\n26.09.0\n", ("26.09.0", "26.09")),
+        ("26.10.0\n26.09.0\n", ("26.10.0", "26.10")),
+        ("1.1.0\n1.2.1\n1.2.2\n", ("1.1.0", "1.1")),
+        ("1.2.1\n1.2.2\n", (None, None)),
+        ("", (None, None)),
+    ],
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+def test_get_latest_feature_release_tag(mock_run, tags, expected):
+    mock_run.return_value = _completed_process(stdout=tags)
+    assert _get_latest_feature_release_tag() == expected
+    mock_run.assert_called_once_with(
+        ["git", "tag", "--merged", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=True)
+@patch("openwisp_utils.releaser.changelog.branch_exists")
+def test_get_stable_branch_ref_fetches_and_prefers_remote(
+    mock_branch_exists, mock_remote_branch_exists, mock_run
+):
+    mock_run.side_effect = [
+        _completed_process(),
+        _completed_process(),
+        _completed_process(),
+    ]
+    assert _get_stable_branch_ref("1.1") == "origin/1.1"
+    mock_remote_branch_exists.assert_called_once_with("1.1")
+    mock_branch_exists.assert_not_called()
+    assert mock_run.call_args_list == [
+        call(
+            ["git", "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        ),
+        call(
+            [
+                "git",
+                "fetch",
+                "--no-tags",
+                "origin",
+                "refs/heads/1.1:refs/remotes/origin/1.1",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=True,
+        ),
+        call(
+            ["git", "show-ref", "--verify", "--quiet", "refs/remotes/origin/1.1"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("origin_exists", "local_exists", "expected"),
+    [
+        (True, True, "1.1"),
+        (True, False, None),
+        (False, True, "1.1"),
+        (False, False, None),
+    ],
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=False)
+@patch("openwisp_utils.releaser.changelog.branch_exists")
+def test_get_stable_branch_ref_falls_back_to_local(
+    mock_branch_exists,
+    mock_remote_branch_exists,
+    mock_run,
+    origin_exists,
+    local_exists,
+    expected,
+):
+    mock_branch_exists.return_value = local_exists
+    mock_run.side_effect = [
+        _completed_process(returncode=0 if origin_exists else 1),
+        _completed_process(returncode=1),
+    ]
+    assert _get_stable_branch_ref("1.1") == expected
+    if origin_exists:
+        mock_remote_branch_exists.assert_called_once_with("1.1")
+    else:
+        mock_remote_branch_exists.assert_not_called()
+    mock_branch_exists.assert_called_once_with("1.1")
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch(
+    "openwisp_utils.releaser.changelog.remote_branch_exists",
+    side_effect=RuntimeError("network down"),
+)
+@patch("openwisp_utils.releaser.changelog.branch_exists")
+def test_get_stable_branch_ref_warns_on_remote_check_error(
+    mock_branch_exists, mock_remote_branch_exists, mock_run
+):
+    mock_run.side_effect = [
+        _completed_process(),
+        _completed_process(),
+    ]
+
+    @capture_stderr()
+    def _run(captured_error):
+        assert _get_stable_branch_ref("1.1") == "origin/1.1"
+        assert captured_error.getvalue().startswith(
+            "Warning: Failed to fetch stable branch '1.1': network down"
+        )
+
+    _run()
+    mock_branch_exists.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.CalledProcessError(1, ["git", "fetch"]),
+        subprocess.TimeoutExpired(["git", "fetch"], 30),
+        RuntimeError("network down"),
+    ],
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=True)
+@patch("openwisp_utils.releaser.changelog.branch_exists", return_value=True)
+def test_get_stable_branch_ref_warns_on_fetch_error(
+    mock_branch_exists, mock_remote_branch_exists, mock_run, error
+):
+    mock_run.side_effect = [
+        _completed_process(),
+        error,
+        _completed_process(returncode=1),
+    ]
+
+    @capture_stderr()
+    def _run(captured_error):
+        assert _get_stable_branch_ref("1.1") == "1.1"
+        assert captured_error.getvalue().startswith(
+            "Warning: Failed to fetch stable branch '1.1':"
+        )
+
+    _run()
+    mock_branch_exists.assert_called_once_with("1.1")
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=False)
+def test_get_stable_branch_ref_raises_on_show_ref_error(
+    mock_remote_branch_exists, mock_run
+):
+    mock_run.side_effect = [
+        _completed_process(),
+        _completed_process(returncode=128),
+    ]
+    with pytest.raises(subprocess.CalledProcessError):
+        _get_stable_branch_ref("1.1")
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="1.1")
+def test_get_backported_commits_skips_non_main_branch(mock_branch, mock_run):
+    assert get_backported_commits() == []
+    mock_run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("latest", "stable_ref"),
+    [
+        ((None, None), "1.1"),
+        (("1.1.0", "1.1"), None),
+    ],
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog._get_stable_branch_ref")
+@patch("openwisp_utils.releaser.changelog._get_latest_feature_release_tag")
+@patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
+def test_get_backported_commits_missing_context(
+    mock_branch, mock_tag, mock_ref, mock_run, latest, stable_ref
+):
+    mock_tag.return_value = latest
+    mock_ref.return_value = stable_ref
+    assert get_backported_commits() == []
+    mock_run.assert_not_called()
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog._get_stable_branch_ref", return_value="1.1")
+@patch(
+    "openwisp_utils.releaser.changelog._get_latest_feature_release_tag",
+    return_value=("1.1.0", "1.1"),
+)
+@patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
+def test_get_backported_commits_extracts_cherry_picks(
+    mock_branch, mock_tag, mock_ref, mock_run
+):
+    full_hash = "a" * 40
+    resolved_hash = "b" * 40
+    uppercase_hash = "C" * 40
+    inline_hash = "d" * 40
+    log_output = f"""[ci] Updated workflow
+[fix] Fixed crash
+(cherry picked from commit {full_hash})
+[fix] Fixed crash with short hash
+(cherry picked from commit abc1234)
+[fix] Fixed inline mention
+Backport uses (cherry picked from commit {inline_hash}) inline.
+[fix] Fixed duplicate
+(cherry picked from commit {full_hash})
+[fix] Fixed unresolvable hash
+(cherry picked from commit def5678)
+[fix] Fixed uppercase hash
+(cherry picked from commit {uppercase_hash})
+"""
+    mock_run.side_effect = [
+        _completed_process(stdout=log_output),
+        _completed_process(stdout=f"{resolved_hash}\n"),
+        _completed_process(returncode=1),
+    ]
+
+    @capture_stderr()
+    def _run(captured_error):
+        assert get_backported_commits() == [
+            full_hash,
+            resolved_hash,
+            uppercase_hash.lower(),
+        ]
+        assert captured_error.getvalue() == (
+            "Warning: Could not resolve cherry-picked commit 'def5678'.\n"
+        )
+
+    _run()
+    assert mock_run.call_args_list[0][0][0] == [
+        "git",
+        "log",
+        "--format=%B",
+        "^1.1.0",
+        "1.1",
+    ]
+    assert mock_run.call_args_list[0].kwargs == {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "check": True,
+    }
+    assert mock_run.call_args_list[1][0][0] == [
+        "git",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "abc1234^{commit}",
+    ]
+    assert mock_run.call_args_list[1].kwargs == {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+    }
+    assert mock_run.call_args_list[2][0][0] == [
+        "git",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "def5678^{commit}",
+    ]
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch("openwisp_utils.releaser.changelog._get_stable_branch_ref", return_value="1.1")
+@patch(
+    "openwisp_utils.releaser.changelog._get_latest_feature_release_tag",
+    return_value=("1.1.0", "1.1"),
+)
+@patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
+def test_get_backported_commits_handles_git_error(
+    mock_branch, mock_tag, mock_ref, mock_run
+):
+    mock_run.side_effect = subprocess.CalledProcessError(1, "git log")
+
+    @capture_stderr()
+    def _run(captured_error):
+        assert get_backported_commits() == []
+        assert captured_error.getvalue().startswith(
+            "Warning: Failed to detect backported commits:"
+        )
+
+    _run()
+
+
+@patch(
+    "openwisp_utils.releaser.changelog.get_backported_commits",
+    return_value=["a" * 40, "b" * 40],
+)
+@patch(
+    "openwisp_utils.releaser.changelog.find_cliff_config",
+    return_value="path/to/cliff.toml",
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+def test_run_git_cliff_skips_backported_commits(
+    mock_run, mock_find_config, mock_get_backported_commits
+):
+    mock_run.return_value = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout="Changelog content", stderr=""
+    )
+    result = run_git_cliff(version="1.2.0", pull=False)
+    assert result == "Changelog content"
+    cmd = mock_run.call_args[0][0]
+    for commit_hash in mock_get_backported_commits.return_value:
+        assert cmd[cmd.index(commit_hash) - 1] == "--skip-commit"
+    assert cmd.count("--skip-commit") == 2
+
+
+def _git(*args):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True)
+
+
+def _commit(filename, message):
+    with open(filename, "w") as f:
+        f.write(message)
+    _git("add", ".")
+    _git("commit", "-m", message)
+
+
+def test_feature_release_excludes_backported_fixes(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("unbackported.txt", "[fix] Fixed unbackported bug")
+    _commit("backported1.txt", "[fix] Fixed first backported bug")
+    first_fix = _git("rev-parse", "HEAD").stdout.strip()
+    _commit("backported2.txt", "[fix] Fixed second backported bug")
+    second_fix = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "1.1")
+    _git("cherry-pick", "-x", first_fix)
+    _git("cherry-pick", "-x", second_fix)
+    _git("tag", "1.1.1")
+    _git("checkout", "main")
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert "Fixed unbackported bug" in changelog
+    assert (
+        "Fixed first backported bug" not in changelog
+    ), "A fix cherry-picked onto the stable branch must be excluded."
+    assert (
+        "Fixed second backported bug" not in changelog
+    ), "A fix cherry-picked onto the stable branch must be excluded."
+    assert _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
+    assert _git("status", "--porcelain").stdout == ""
+
+
+def test_feature_release_keeps_cherry_pick_without_trailer(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed bug without cherry-pick trailer")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "1.1")
+    _git("cherry-pick", fix_hash)
+    _git("checkout", "main")
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Fixed bug without cherry-pick trailer" in changelog
+
+
+def test_feature_release_uses_remote_stable_branch(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "-b", "stable-tmp", "1.1.0")
+    _git("cherry-pick", "-x", fix_hash)
+    _git("update-ref", "refs/remotes/origin/1.1", "HEAD")
+    _git("checkout", "main")
+    _git("branch", "-D", "stable-tmp")
+    assert _git("branch", "--list", "1.1").stdout == ""
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert (
+        "Fixed backported bug" not in changelog
+    ), "A fix cherry-picked onto the remote stable branch must be excluded."
+
+
+def test_feature_release_refreshes_remote_stable_branch(git_repo, tmp_path):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    base_hash = _git("rev-parse", "1.1.0").stdout.strip()
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    origin = tmp_path / "origin.git"
+    _git("init", "--bare", str(origin))
+    _git("remote", "add", "origin", str(origin))
+    _git("push", "origin", "main")
+    _git("checkout", "-b", "stable-tmp", "1.1.0")
+    _git("cherry-pick", "-x", fix_hash)
+    stable_tip = _git("rev-parse", "HEAD").stdout.strip()
+    _git("push", "origin", "HEAD:refs/heads/1.1")
+    _git("checkout", "main")
+    _git("branch", "-D", "stable-tmp")
+    _git("update-ref", "refs/remotes/origin/1.1", base_hash)
+    assert _git("branch", "--list", "1.1").stdout == ""
+    assert _git("rev-parse", "refs/remotes/origin/1.1").stdout.strip() == base_hash
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert (
+        "Fixed backported bug" not in changelog
+    ), "A fix backported to the remote stable branch must be excluded."
+    assert _git("rev-parse", "refs/remotes/origin/1.1").stdout.strip() == stable_tip
+    assert _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
+    assert _git("status", "--porcelain").stdout == ""
+
+
+def test_bugfix_release_keeps_cherry_picked_fix(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "1.1")
+    _git("cherry-pick", "-x", fix_hash)
+    changelog = run_git_cliff(version="1.1.1", pull=False)
+    assert (
+        "Fixed backported bug" in changelog
+    ), "Bugfix releases must not exclude cherry-picked commits."
 
 
 def test_process_changelog_dependencies_as_last_section():
