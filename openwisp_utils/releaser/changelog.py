@@ -74,6 +74,7 @@ def _get_latest_feature_release_tag():
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
     )
     latest = None
@@ -101,30 +102,42 @@ def _get_stable_branch_ref(branch_name):
         encoding="utf-8",
     )
     remote_confirmed_absent = False
+    branch_errors = (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        RuntimeError,
+    )
     if origin.returncode == 0:
         try:
             if remote_branch_exists(branch_name):
-                subprocess.run(
-                    [
-                        "git",
-                        "fetch",
-                        "--no-tags",
-                        "origin",
-                        f"+refs/heads/{branch_name}:{remote_ref}",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=30,
-                    check=True,
-                )
+                try:
+                    subprocess.run(
+                        [
+                            "git",
+                            "fetch",
+                            "--no-tags",
+                            "origin",
+                            f"+refs/heads/{branch_name}:{remote_ref}",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=30,
+                        check=True,
+                    )
+                except branch_errors as error:
+                    try:
+                        remote_confirmed_absent = not remote_branch_exists(branch_name)
+                    except branch_errors:
+                        remote_confirmed_absent = False
+                    if not remote_confirmed_absent:
+                        logger.warning(
+                            f"Warning: Failed to fetch stable branch "
+                            f"'{branch_name}': {error}"
+                        )
             else:
                 remote_confirmed_absent = True
-        except (
-            subprocess.CalledProcessError,
-            subprocess.TimeoutExpired,
-            RuntimeError,
-        ) as error:
+        except branch_errors as error:
             logger.warning(
                 f"Warning: Failed to fetch stable branch '{branch_name}': {error}"
             )
@@ -188,6 +201,19 @@ def get_backported_commits():
             return []
         stable_ref = _get_stable_branch_ref(stable_branch)
         if not stable_ref:
+            return []
+        shallow = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        if shallow.stdout.strip() == "true":
+            logger.warning(
+                "Warning: Automatic backport exclusion is skipped in shallow "
+                "repositories. Check for duplicate fixes during changelog review."
+            )
             return []
         result = subprocess.run(
             [
@@ -253,8 +279,17 @@ def run_git_cliff(version=None, *, pull=True):
             "--config",
             config_path,
         ]
-        for commit_hash in get_backported_commits():
-            cmd.extend(["--skip-commit", commit_hash])
+        backported_commits = get_backported_commits()
+        if backported_commits:
+            skip_commits = []
+            configured_skip = os.environ.get("GIT_CLIFF_SKIP_COMMIT")
+            if configured_skip:
+                skip_commits.append(configured_skip)
+            for commit_hash in backported_commits:
+                if commit_hash not in skip_commits:
+                    skip_commits.append(commit_hash)
+            for commit_hash in skip_commits:
+                cmd.extend(["--skip-commit", commit_hash])
         if version:
             cmd.extend(["--tag", version])
 

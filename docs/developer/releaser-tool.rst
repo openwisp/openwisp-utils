@@ -99,10 +99,13 @@ or ``master`` branch, commits already backported to the latest stable
 branch (for example, ``1.1`` for ``1.1.0``) with ``git cherry-pick -x``
 (which adds the ``cherry picked from commit`` trailer) are automatically
 excluded from the changelog. Bugfix releases on the stable branch keep
-these cherry-picked fixes in their own changelog. If the stable branch
-cannot be fetched and no local or cached stable ref exists, automatic
-exclusion is skipped, so check for duplicate fixes during changelog
-review.
+these cherry-picked fixes in their own changelog. If no usable stable ref
+is available (for example, when a fetch fails and no local or cached ref
+exists, when the stable branch was deleted on ``origin`` and no local
+branch exists, or in a shallow clone), automatic exclusion is skipped, so
+check for duplicate fixes during changelog review. Transport failures can
+still use a cached stable ref, whereas confirmed deletion ignores the
+cache without a fetch warning.
 
 If your Markdown changelog contains fenced code, remove the fences or
 replace the examples with indented code blocks and commit the change on

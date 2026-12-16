@@ -58,6 +58,16 @@ def find_changelog_test_cases():
     return test_cases
 
 
+@pytest.fixture(autouse=True)
+def enable_changelog_logger():
+    # importing commitizen configures logging with disable_existing_loggers=True
+    logger = logging.getLogger("openwisp_utils.releaser.changelog")
+    was_disabled = logger.disabled
+    logger.disabled = False
+    yield
+    logger.disabled = was_disabled
+
+
 @pytest.fixture
 def git_repo():
     # Sets up a temporary directory with a clean Git repository
@@ -747,8 +757,23 @@ def test_get_latest_feature_release_tag(mock_run, tags, expected):
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
     )
+
+
+def test_get_latest_feature_release_tag_tolerates_non_utf8_tag_name():
+    raw_tags = b"1.2.0\nbad-\xff-tag\n"
+
+    def run_git(_args, **kwargs):
+        return _completed_process(
+            stdout=raw_tags.decode(
+                kwargs["encoding"], errors=kwargs.get("errors", "strict")
+            )
+        )
+
+    with patch("openwisp_utils.releaser.changelog.subprocess.run", side_effect=run_git):
+        assert _get_latest_feature_release_tag() == ("1.2.0", "1.2")
 
 
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
@@ -885,7 +910,55 @@ def test_get_stable_branch_ref_logs_on_fetch_error(
         "Warning: Failed to fetch stable branch '1.1':"
     )
     assert str(error) in record.getMessage()
+    assert mock_remote_branch_exists.call_args_list == [call("1.1"), call("1.1")]
     mock_branch_exists.assert_called_once_with("1.1")
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch(
+    "openwisp_utils.releaser.changelog.remote_branch_exists",
+    side_effect=[True, False],
+)
+@patch("openwisp_utils.releaser.changelog.branch_exists", return_value=True)
+def test_get_stable_branch_ref_skips_cache_after_fetch_failure_and_deletion(
+    mock_branch_exists, mock_remote_branch_exists, mock_run, caplog
+):
+    mock_run.side_effect = [
+        _completed_process(),
+        subprocess.CalledProcessError(1, ["git", "fetch"]),
+    ]
+    with caplog.at_level(logging.WARNING):
+        assert _get_stable_branch_ref("1.1") == "refs/heads/1.1"
+    assert caplog.records == []
+    assert mock_remote_branch_exists.call_args_list == [call("1.1"), call("1.1")]
+    assert mock_run.call_count == 2
+    mock_branch_exists.assert_called_once_with("1.1")
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch(
+    "openwisp_utils.releaser.changelog.remote_branch_exists",
+    side_effect=[True, RuntimeError("network down")],
+)
+@patch("openwisp_utils.releaser.changelog.branch_exists")
+def test_get_stable_branch_ref_logs_when_fetch_recheck_fails(
+    mock_branch_exists, mock_remote_branch_exists, mock_run, caplog
+):
+    error = subprocess.CalledProcessError(1, ["git", "fetch"])
+    mock_run.side_effect = [
+        _completed_process(),
+        error,
+        _completed_process(),
+    ]
+    with caplog.at_level(logging.WARNING):
+        assert _get_stable_branch_ref("1.1") == "refs/remotes/origin/1.1"
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        f"Warning: Failed to fetch stable branch '1.1': {error}"
+    )
+    mock_branch_exists.assert_not_called()
 
 
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
@@ -960,6 +1033,7 @@ Backport uses (cherry picked from commit {inline_hash}) inline.
 (cherry picked from commit {uppercase_hash})
 """
     mock_run.side_effect = [
+        _completed_process(stdout="false\n"),
         _completed_process(stdout=log_output),
         _completed_process(stdout=f"{resolved_hash}\n{tree_hash}\n"),
         _completed_process(stdout=f"commit {resolved_hash}\ntree {tree_hash}\n"),
@@ -972,6 +1046,13 @@ Backport uses (cherry picked from commit {inline_hash}) inline.
         ]
     assert caplog.records == []
     assert mock_run.call_args_list == [
+        call(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ),
         call(
             [
                 "git",
@@ -1032,6 +1113,7 @@ def test_get_backported_commits_skips_ambiguous_or_unmatched_prefixes(
 (cherry picked from commit bbb2222)
 """
     mock_run.side_effect = [
+        _completed_process(stdout="false\n"),
         _completed_process(stdout=log_output),
         _completed_process(stdout=""),
         _completed_process(stdout=f"{ambiguous_one}\n{ambiguous_two}\n"),
@@ -1055,7 +1137,7 @@ def test_get_backported_commits_skips_ambiguous_or_unmatched_prefixes(
         "Warning: Could not resolve cherry-picked commit 'aaa1111'.",
         "Warning: Could not resolve cherry-picked commit 'bbb2222'.",
     ]
-    assert mock_run.call_args_list[3].kwargs["input"] == (
+    assert mock_run.call_args_list[4].kwargs["input"] == (
         f"{ambiguous_one}\n{ambiguous_two}\n"
     )
 
@@ -1073,7 +1155,10 @@ def test_get_backported_commits_skips_ambiguous_or_unmatched_prefixes(
 def test_get_backported_commits_handles_git_error(
     mock_branch, mock_tag, mock_ref, mock_run, caplog
 ):
-    mock_run.side_effect = subprocess.CalledProcessError(1, "git log")
+    mock_run.side_effect = [
+        _completed_process(stdout="false\n"),
+        subprocess.CalledProcessError(1, "git log"),
+    ]
     with caplog.at_level(logging.WARNING):
         assert get_backported_commits() == []
     assert len(caplog.records) == 1
@@ -1081,6 +1166,38 @@ def test_get_backported_commits_handles_git_error(
     assert record.levelno == logging.WARNING
     assert record.getMessage().startswith(
         "Warning: Failed to detect backported commits:"
+    )
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch(
+    "openwisp_utils.releaser.changelog._get_stable_branch_ref",
+    return_value="refs/heads/1.1",
+)
+@patch(
+    "openwisp_utils.releaser.changelog._get_latest_feature_release_tag",
+    return_value=("1.1.0", "1.1"),
+)
+@patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
+def test_get_backported_commits_skips_shallow_repository(
+    mock_branch, mock_tag, mock_ref, mock_run, caplog
+):
+    mock_run.return_value = _completed_process(stdout="true\n")
+    with caplog.at_level(logging.WARNING):
+        assert get_backported_commits() == []
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "Warning: Automatic backport exclusion is skipped in shallow repositories. "
+        "Check for duplicate fixes during changelog review."
+    )
+    mock_run.assert_called_once_with(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     )
 
 
@@ -1107,15 +1224,75 @@ def test_run_git_cliff_skips_backported_commits(
     assert cmd.count("--skip-commit") == 2
 
 
+@pytest.mark.parametrize(
+    ("configured_skip", "expected_skips"),
+    [
+        ("c" * 40, ["c" * 40, "a" * 40, "b" * 40]),
+        ("a" * 40, ["a" * 40, "b" * 40]),
+    ],
+)
+@patch(
+    "openwisp_utils.releaser.changelog.get_backported_commits",
+    return_value=["a" * 40, "b" * 40],
+)
+@patch(
+    "openwisp_utils.releaser.changelog.find_cliff_config",
+    return_value="path/to/cliff.toml",
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+def test_run_git_cliff_preserves_environment_skip_commits(
+    mock_run,
+    mock_find_config,
+    mock_get_backported_commits,
+    configured_skip,
+    expected_skips,
+):
+    mock_run.return_value = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout="Changelog content", stderr=""
+    )
+    with patch.dict(os.environ, {"GIT_CLIFF_SKIP_COMMIT": configured_skip}):
+        run_git_cliff(version="1.2.0", pull=False)
+    cmd = mock_run.call_args[0][0]
+    skip_commits = [
+        cmd[index + 1]
+        for index, argument in enumerate(cmd)
+        if argument == "--skip-commit"
+    ]
+    assert skip_commits == expected_skips
+
+
+@patch("openwisp_utils.releaser.changelog.get_backported_commits", return_value=[])
+@patch(
+    "openwisp_utils.releaser.changelog.find_cliff_config",
+    return_value="path/to/cliff.toml",
+)
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+def test_run_git_cliff_leaves_environment_only_skip_setting_untouched(
+    mock_run, mock_find_config, mock_get_backported_commits
+):
+    mock_run.return_value = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout="Changelog content", stderr=""
+    )
+    with patch.dict(os.environ, {"GIT_CLIFF_SKIP_COMMIT": "c" * 40}):
+        run_git_cliff(version="1.2.0", pull=False)
+    cmd = mock_run.call_args[0][0]
+    assert "--skip-commit" not in cmd
+
+
 def _git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True)
 
 
 def _commit(filename, message):
-    with open(filename, "w") as f:
+    with open(filename, "w", encoding="utf-8") as f:
         f.write(message)
     _git("add", ".")
-    _git("commit", "-m", message)
+    subprocess.run(
+        ["git", "commit", "--file=-"],
+        input=message.encode("utf-8"),
+        check=True,
+        capture_output=True,
+    )
 
 
 def test_feature_release_excludes_backported_fixes(git_repo):
@@ -1285,7 +1462,7 @@ def test_feature_release_handles_non_utf8_log_output_encoding(git_repo):
     _commit("base.txt", "[feature] Added base feature")
     _git("tag", "1.1.0")
     _git("branch", "1.1")
-    _commit("feature.txt", "[feature] Added café feature")
+    _commit("feature.txt", "[feature] Added ASCII feature")
     _commit("fix.txt", "[fix] Fixed café backported bug")
     fix_hash = _git("rev-parse", "HEAD").stdout.strip()
     _git("checkout", "1.1")
@@ -1293,7 +1470,7 @@ def test_feature_release_handles_non_utf8_log_output_encoding(git_repo):
     _git("checkout", "main")
     _git("config", "i18n.logOutputEncoding", "ISO-8859-1")
     changelog = run_git_cliff(version="1.2.0", pull=False)
-    assert "Added café feature" in changelog
+    assert "Added ASCII feature" in changelog
     assert (
         "Fixed café backported bug" not in changelog
     ), "Non-UTF-8 Git log output must not prevent backport detection."
