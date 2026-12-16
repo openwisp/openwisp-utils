@@ -99,7 +99,10 @@ or ``master`` branch, commits already backported to the latest stable
 branch (for example, ``1.1`` for ``1.1.0``) with ``git cherry-pick -x``
 (which adds the ``cherry picked from commit`` trailer) are automatically
 excluded from the changelog. Bugfix releases on the stable branch keep
-these cherry-picked fixes in their own changelog.
+these cherry-picked fixes in their own changelog. If the stable branch
+cannot be fetched and no local or cached stable ref exists, automatic
+exclusion is skipped, so check for duplicate fixes during changelog
+review.
 
 If your Markdown changelog contains fenced code, remove the fences or
 replace the examples with indented code blocks and commit the change on

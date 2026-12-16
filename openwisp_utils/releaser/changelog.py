@@ -1,4 +1,5 @@
 import importlib.resources as pkg_resources
+import logging
 import os
 import re
 import string
@@ -16,6 +17,7 @@ from .utils import (
     remote_branch_exists,
 )
 
+logger = logging.getLogger(__name__)
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
 FEATURE_TAG_PATTERN = re.compile(r"v?(\d+)\.(\d+)\.0")
@@ -91,12 +93,14 @@ def _get_latest_feature_release_tag():
 
 def _get_stable_branch_ref(branch_name):
     remote_ref = f"refs/remotes/origin/{branch_name}"
+    local_ref = f"refs/heads/{branch_name}"
     origin = subprocess.run(
         ["git", "remote", "get-url", "origin"],
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
+    remote_confirmed_absent = False
     if origin.returncode == 0:
         try:
             if remote_branch_exists(branch_name):
@@ -106,7 +110,7 @@ def _get_stable_branch_ref(branch_name):
                         "fetch",
                         "--no-tags",
                         "origin",
-                        f"refs/heads/{branch_name}:{remote_ref}",
+                        f"+refs/heads/{branch_name}:{remote_ref}",
                     ],
                     capture_output=True,
                     text=True,
@@ -114,27 +118,64 @@ def _get_stable_branch_ref(branch_name):
                     timeout=30,
                     check=True,
                 )
+            else:
+                remote_confirmed_absent = True
         except (
             subprocess.CalledProcessError,
             subprocess.TimeoutExpired,
             RuntimeError,
         ) as error:
-            print(
-                f"Warning: Failed to fetch stable branch '{branch_name}': {error}",
-                file=sys.stderr,
+            logger.warning(
+                f"Warning: Failed to fetch stable branch '{branch_name}': {error}"
             )
-    result = subprocess.run(
-        ["git", "show-ref", "--verify", "--quiet", remote_ref],
+    if not remote_confirmed_absent:
+        result = subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", remote_ref],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if result.returncode > 1:
+            raise subprocess.CalledProcessError(result.returncode, result.args)
+        if result.returncode == 0:
+            return remote_ref
+    if branch_exists(branch_name):
+        return local_ref
+    return None
+
+
+def _resolve_commit_hash(commit_hash):
+    disambiguated = subprocess.run(
+        ["git", "rev-parse", f"--disambiguate={commit_hash}"],
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
     )
-    if result.returncode > 1:
-        raise subprocess.CalledProcessError(result.returncode, result.args)
-    if result.returncode == 0:
-        return f"origin/{branch_name}"
-    if branch_exists(branch_name):
-        return branch_name
+    candidates = [
+        line.strip()
+        for line in disambiguated.stdout.splitlines()
+        if len(line.strip()) == 40
+    ]
+    if disambiguated.returncode != 0 or not candidates:
+        return None
+    checked = subprocess.run(
+        ["git", "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+        input="\n".join(candidates) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if checked.returncode != 0:
+        return None
+    commits = []
+    for line in checked.stdout.splitlines():
+        object_type, _, object_name = line.partition(" ")
+        if object_type == "commit" and len(object_name) == 40:
+            commits.append(object_name.lower())
+    if len(commits) == 1:
+        return commits[0]
     return None
 
 
@@ -149,41 +190,34 @@ def get_backported_commits():
         if not stable_ref:
             return []
         result = subprocess.run(
-            ["git", "log", "--format=%B", f"^{latest_tag}", stable_ref],
+            [
+                "git",
+                "log",
+                "--encoding=UTF-8",
+                "--format=%B",
+                f"^refs/tags/{latest_tag}",
+                stable_ref,
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             check=True,
         )
     except subprocess.CalledProcessError as error:
-        print(
-            f"Warning: Failed to detect backported commits: {error}",
-            file=sys.stderr,
-        )
+        logger.warning(f"Warning: Failed to detect backported commits: {error}")
         return []
     commits = []
     for match in CHERRY_PICK_PATTERN.finditer(result.stdout):
         commit_hash = match.group(1).lower()
         if len(commit_hash) < 40:
-            resolved = subprocess.run(
-                [
-                    "git",
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    f"{commit_hash}^{{commit}}",
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-            )
-            if resolved.returncode != 0 or len(resolved.stdout.strip()) != 40:
-                print(
-                    f"Warning: Could not resolve cherry-picked commit '{commit_hash}'.",
-                    file=sys.stderr,
+            resolved_hash = _resolve_commit_hash(commit_hash)
+            if not resolved_hash:
+                logger.warning(
+                    f"Warning: Could not resolve cherry-picked commit '{commit_hash}'."
                 )
                 continue
-            commit_hash = resolved.stdout.strip()
+            commit_hash = resolved_hash
         if commit_hash not in commits:
             commits.append(commit_hash)
     return commits

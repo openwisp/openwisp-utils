@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import shutil
@@ -79,6 +80,8 @@ def git_repo():
     )
     subprocess.run(["git", "config", "user.name", "Test User"], check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "config", "commit.gpgSign", "false"], check=True)
+    subprocess.run(["git", "config", "tag.gpgSign", "false"], check=True)
 
     # Yield control to the test function
     yield original_dir
@@ -759,7 +762,7 @@ def test_get_stable_branch_ref_fetches_and_prefers_remote(
         _completed_process(),
         _completed_process(),
     ]
-    assert _get_stable_branch_ref("1.1") == "origin/1.1"
+    assert _get_stable_branch_ref("1.1") == "refs/remotes/origin/1.1"
     mock_remote_branch_exists.assert_called_once_with("1.1")
     mock_branch_exists.assert_not_called()
     assert mock_run.call_args_list == [
@@ -775,7 +778,7 @@ def test_get_stable_branch_ref_fetches_and_prefers_remote(
                 "fetch",
                 "--no-tags",
                 "origin",
-                "refs/heads/1.1:refs/remotes/origin/1.1",
+                "+refs/heads/1.1:refs/remotes/origin/1.1",
             ],
             capture_output=True,
             text=True,
@@ -795,9 +798,9 @@ def test_get_stable_branch_ref_fetches_and_prefers_remote(
 @pytest.mark.parametrize(
     ("origin_exists", "local_exists", "expected"),
     [
-        (True, True, "1.1"),
+        (True, True, "refs/heads/1.1"),
         (True, False, None),
-        (False, True, "1.1"),
+        (False, True, "refs/heads/1.1"),
         (False, False, None),
     ],
 )
@@ -813,15 +816,20 @@ def test_get_stable_branch_ref_falls_back_to_local(
     expected,
 ):
     mock_branch_exists.return_value = local_exists
-    mock_run.side_effect = [
-        _completed_process(returncode=0 if origin_exists else 1),
-        _completed_process(returncode=1),
-    ]
+    if origin_exists:
+        mock_run.side_effect = [_completed_process()]
+    else:
+        mock_run.side_effect = [
+            _completed_process(returncode=1),
+            _completed_process(returncode=1),
+        ]
     assert _get_stable_branch_ref("1.1") == expected
     if origin_exists:
         mock_remote_branch_exists.assert_called_once_with("1.1")
+        assert mock_run.call_count == 1
     else:
         mock_remote_branch_exists.assert_not_called()
+        assert mock_run.call_count == 2
     mock_branch_exists.assert_called_once_with("1.1")
 
 
@@ -831,22 +839,21 @@ def test_get_stable_branch_ref_falls_back_to_local(
     side_effect=RuntimeError("network down"),
 )
 @patch("openwisp_utils.releaser.changelog.branch_exists")
-def test_get_stable_branch_ref_warns_on_remote_check_error(
-    mock_branch_exists, mock_remote_branch_exists, mock_run
+def test_get_stable_branch_ref_logs_on_remote_check_error(
+    mock_branch_exists, mock_remote_branch_exists, mock_run, caplog
 ):
     mock_run.side_effect = [
         _completed_process(),
         _completed_process(),
     ]
-
-    @capture_stderr()
-    def _run(captured_error):
-        assert _get_stable_branch_ref("1.1") == "origin/1.1"
-        assert captured_error.getvalue().startswith(
-            "Warning: Failed to fetch stable branch '1.1': network down"
-        )
-
-    _run()
+    with caplog.at_level(logging.WARNING):
+        assert _get_stable_branch_ref("1.1") == "refs/remotes/origin/1.1"
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "Warning: Failed to fetch stable branch '1.1': network down"
+    )
     mock_branch_exists.assert_not_called()
 
 
@@ -861,32 +868,33 @@ def test_get_stable_branch_ref_warns_on_remote_check_error(
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
 @patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=True)
 @patch("openwisp_utils.releaser.changelog.branch_exists", return_value=True)
-def test_get_stable_branch_ref_warns_on_fetch_error(
-    mock_branch_exists, mock_remote_branch_exists, mock_run, error
+def test_get_stable_branch_ref_logs_on_fetch_error(
+    mock_branch_exists, mock_remote_branch_exists, mock_run, error, caplog
 ):
     mock_run.side_effect = [
         _completed_process(),
         error,
         _completed_process(returncode=1),
     ]
-
-    @capture_stderr()
-    def _run(captured_error):
-        assert _get_stable_branch_ref("1.1") == "1.1"
-        assert captured_error.getvalue().startswith(
-            "Warning: Failed to fetch stable branch '1.1':"
-        )
-
-    _run()
+    with caplog.at_level(logging.WARNING):
+        assert _get_stable_branch_ref("1.1") == "refs/heads/1.1"
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage().startswith(
+        "Warning: Failed to fetch stable branch '1.1':"
+    )
+    assert str(error) in record.getMessage()
     mock_branch_exists.assert_called_once_with("1.1")
 
 
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
-@patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=False)
+@patch("openwisp_utils.releaser.changelog.remote_branch_exists", return_value=True)
 def test_get_stable_branch_ref_raises_on_show_ref_error(
     mock_remote_branch_exists, mock_run
 ):
     mock_run.side_effect = [
+        _completed_process(),
         _completed_process(),
         _completed_process(returncode=128),
     ]
@@ -904,7 +912,7 @@ def test_get_backported_commits_skips_non_main_branch(mock_branch, mock_run):
 @pytest.mark.parametrize(
     ("latest", "stable_ref"),
     [
-        ((None, None), "1.1"),
+        ((None, None), "refs/heads/1.1"),
         (("1.1.0", "1.1"), None),
     ],
 )
@@ -922,19 +930,23 @@ def test_get_backported_commits_missing_context(
 
 
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
-@patch("openwisp_utils.releaser.changelog._get_stable_branch_ref", return_value="1.1")
+@patch(
+    "openwisp_utils.releaser.changelog._get_stable_branch_ref",
+    return_value="refs/heads/1.1",
+)
 @patch(
     "openwisp_utils.releaser.changelog._get_latest_feature_release_tag",
     return_value=("1.1.0", "1.1"),
 )
 @patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
 def test_get_backported_commits_extracts_cherry_picks(
-    mock_branch, mock_tag, mock_ref, mock_run
+    mock_branch, mock_tag, mock_ref, mock_run, caplog
 ):
     full_hash = "a" * 40
     resolved_hash = "b" * 40
-    uppercase_hash = "C" * 40
-    inline_hash = "d" * 40
+    tree_hash = "c" * 40
+    uppercase_hash = "D" * 40
+    inline_hash = "e" * 40
     log_output = f"""[ci] Updated workflow
 [fix] Fixed crash
 (cherry picked from commit {full_hash})
@@ -944,83 +956,132 @@ def test_get_backported_commits_extracts_cherry_picks(
 Backport uses (cherry picked from commit {inline_hash}) inline.
 [fix] Fixed duplicate
 (cherry picked from commit {full_hash})
-[fix] Fixed unresolvable hash
-(cherry picked from commit def5678)
 [fix] Fixed uppercase hash
 (cherry picked from commit {uppercase_hash})
 """
     mock_run.side_effect = [
         _completed_process(stdout=log_output),
-        _completed_process(stdout=f"{resolved_hash}\n"),
-        _completed_process(returncode=1),
+        _completed_process(stdout=f"{resolved_hash}\n{tree_hash}\n"),
+        _completed_process(stdout=f"commit {resolved_hash}\ntree {tree_hash}\n"),
     ]
-
-    @capture_stderr()
-    def _run(captured_error):
+    with caplog.at_level(logging.WARNING):
         assert get_backported_commits() == [
             full_hash,
             resolved_hash,
             uppercase_hash.lower(),
         ]
-        assert captured_error.getvalue() == (
-            "Warning: Could not resolve cherry-picked commit 'def5678'.\n"
-        )
-
-    _run()
-    assert mock_run.call_args_list[0][0][0] == [
-        "git",
-        "log",
-        "--format=%B",
-        "^1.1.0",
-        "1.1",
-    ]
-    assert mock_run.call_args_list[0].kwargs == {
-        "capture_output": True,
-        "text": True,
-        "encoding": "utf-8",
-        "check": True,
-    }
-    assert mock_run.call_args_list[1][0][0] == [
-        "git",
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "abc1234^{commit}",
-    ]
-    assert mock_run.call_args_list[1].kwargs == {
-        "capture_output": True,
-        "text": True,
-        "encoding": "utf-8",
-    }
-    assert mock_run.call_args_list[2][0][0] == [
-        "git",
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "def5678^{commit}",
+    assert caplog.records == []
+    assert mock_run.call_args_list == [
+        call(
+            [
+                "git",
+                "log",
+                "--encoding=UTF-8",
+                "--format=%B",
+                "^refs/tags/1.1.0",
+                "refs/heads/1.1",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        ),
+        call(
+            ["git", "rev-parse", "--disambiguate=abc1234"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ),
+        call(
+            ["git", "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+            input=f"{resolved_hash}\n{tree_hash}\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ),
     ]
 
 
 @patch("openwisp_utils.releaser.changelog.subprocess.run")
-@patch("openwisp_utils.releaser.changelog._get_stable_branch_ref", return_value="1.1")
+@patch(
+    "openwisp_utils.releaser.changelog._get_stable_branch_ref",
+    return_value="refs/heads/1.1",
+)
+@patch(
+    "openwisp_utils.releaser.changelog._get_latest_feature_release_tag",
+    return_value=("1.1.0", "1.1"),
+)
+@patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
+def test_get_backported_commits_skips_ambiguous_or_unmatched_prefixes(
+    mock_branch, mock_tag, mock_ref, mock_run, caplog
+):
+    ambiguous_one = "1" * 40
+    ambiguous_two = "2" * 40
+    tree_hash = "3" * 40
+    failed_cat_file_hash = "4" * 40
+    log_output = """[fix] Unmatched prefix
+(cherry picked from commit abc1234)
+[fix] Ambiguous prefix
+(cherry picked from commit def5678)
+[fix] Non-commit prefix
+(cherry picked from commit aaa1111)
+[fix] Cat-file failure
+(cherry picked from commit bbb2222)
+"""
+    mock_run.side_effect = [
+        _completed_process(stdout=log_output),
+        _completed_process(stdout=""),
+        _completed_process(stdout=f"{ambiguous_one}\n{ambiguous_two}\n"),
+        _completed_process(stdout=f"commit {ambiguous_one}\ncommit {ambiguous_two}\n"),
+        _completed_process(stdout=f"{tree_hash}\n"),
+        _completed_process(stdout=f"tree {tree_hash}\n"),
+        _completed_process(stdout=f"{failed_cat_file_hash}\n"),
+        _completed_process(returncode=1),
+    ]
+    with caplog.at_level(logging.WARNING):
+        assert get_backported_commits() == []
+    assert [record.levelno for record in caplog.records] == [
+        logging.WARNING,
+        logging.WARNING,
+        logging.WARNING,
+        logging.WARNING,
+    ]
+    assert [record.getMessage() for record in caplog.records] == [
+        "Warning: Could not resolve cherry-picked commit 'abc1234'.",
+        "Warning: Could not resolve cherry-picked commit 'def5678'.",
+        "Warning: Could not resolve cherry-picked commit 'aaa1111'.",
+        "Warning: Could not resolve cherry-picked commit 'bbb2222'.",
+    ]
+    assert mock_run.call_args_list[3].kwargs["input"] == (
+        f"{ambiguous_one}\n{ambiguous_two}\n"
+    )
+
+
+@patch("openwisp_utils.releaser.changelog.subprocess.run")
+@patch(
+    "openwisp_utils.releaser.changelog._get_stable_branch_ref",
+    return_value="refs/heads/1.1",
+)
 @patch(
     "openwisp_utils.releaser.changelog._get_latest_feature_release_tag",
     return_value=("1.1.0", "1.1"),
 )
 @patch("openwisp_utils.releaser.changelog.get_current_branch", return_value="main")
 def test_get_backported_commits_handles_git_error(
-    mock_branch, mock_tag, mock_ref, mock_run
+    mock_branch, mock_tag, mock_ref, mock_run, caplog
 ):
     mock_run.side_effect = subprocess.CalledProcessError(1, "git log")
-
-    @capture_stderr()
-    def _run(captured_error):
+    with caplog.at_level(logging.WARNING):
         assert get_backported_commits() == []
-        assert captured_error.getvalue().startswith(
-            "Warning: Failed to detect backported commits:"
-        )
-
-    _run()
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage().startswith(
+        "Warning: Failed to detect backported commits:"
+    )
 
 
 @patch(
@@ -1146,6 +1207,122 @@ def test_feature_release_refreshes_remote_stable_branch(git_repo, tmp_path):
     assert _git("rev-parse", "refs/remotes/origin/1.1").stdout.strip() == stable_tip
     assert _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
     assert _git("status", "--porcelain").stdout == ""
+
+
+def test_feature_release_refreshes_rewound_remote_stable_branch(git_repo, tmp_path):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    base_hash = _git("rev-parse", "1.1.0").stdout.strip()
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    origin = tmp_path / "origin.git"
+    _git("init", "--bare", str(origin))
+    _git("remote", "add", "origin", str(origin))
+    _git("push", "origin", "main")
+    _git("checkout", "-b", "stable-tmp", "1.1.0")
+    _git("cherry-pick", "-x", fix_hash)
+    stable_tip = _git("rev-parse", "HEAD").stdout.strip()
+    _git("push", "origin", "HEAD:refs/heads/1.1")
+    _git("checkout", "main")
+    _git("branch", "-D", "stable-tmp")
+    _git("push", "--force", "origin", f"{base_hash}:refs/heads/1.1")
+    _git("update-ref", "refs/remotes/origin/1.1", stable_tip)
+    assert _git("rev-parse", "refs/remotes/origin/1.1").stdout.strip() == stable_tip
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert (
+        "Fixed backported bug" in changelog
+    ), "A fix removed from the remote stable branch must not be skipped."
+    assert _git("rev-parse", "refs/remotes/origin/1.1").stdout.strip() == base_hash
+    assert _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
+    assert _git("status", "--porcelain").stdout == ""
+
+
+def test_feature_release_uses_local_branch_when_remote_deleted(git_repo, tmp_path):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    base_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "1.1")
+    _git("cherry-pick", "-x", fix_hash)
+    _git("checkout", "main")
+    origin = tmp_path / "origin.git"
+    _git("init", "--bare", str(origin))
+    _git("remote", "add", "origin", str(origin))
+    _git("push", "origin", "main")
+    _git("update-ref", "refs/remotes/origin/1.1", base_hash)
+    assert _git("ls-remote", "--heads", "origin", "refs/heads/1.1").stdout == ""
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert (
+        "Fixed backported bug" not in changelog
+    ), "The updated local stable branch must be used when the remote one is gone."
+
+
+def test_feature_release_uses_local_branch_with_ambiguous_tag(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added new feature")
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "1.1")
+    _git("cherry-pick", "-x", fix_hash)
+    _git("checkout", "main")
+    _git("tag", "1.1", "1.1.0")
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert (
+        "Fixed backported bug" not in changelog
+    ), "A tag named like the stable branch must not shadow the local branch."
+
+
+def test_feature_release_handles_non_utf8_log_output_encoding(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added café feature")
+    _commit("fix.txt", "[fix] Fixed café backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _git("checkout", "1.1")
+    _git("cherry-pick", "-x", fix_hash)
+    _git("checkout", "main")
+    _git("config", "i18n.logOutputEncoding", "ISO-8859-1")
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added café feature" in changelog
+    assert (
+        "Fixed café backported bug" not in changelog
+    ), "Non-UTF-8 Git log output must not prevent backport detection."
+
+
+def test_feature_release_resolves_abbreviated_hash_with_colliding_branch(git_repo):
+    _commit("base.txt", "[feature] Added base feature")
+    _git("tag", "1.1.0")
+    _git("branch", "1.1")
+    _commit("feature.txt", "[feature] Added new feature")
+    feature_hash = _git("rev-parse", "HEAD").stdout.strip()
+    _commit("fix.txt", "[fix] Fixed backported bug")
+    fix_hash = _git("rev-parse", "HEAD").stdout.strip()
+    short_hash = fix_hash[:7]
+    _git("branch", short_hash, feature_hash)
+    _git("checkout", "1.1")
+    _git("cherry-pick", "-x", fix_hash)
+    _git(
+        "commit",
+        "--amend",
+        "-m",
+        f"[fix] Fixed backported bug\n\n(cherry picked from commit {short_hash})",
+    )
+    _git("checkout", "main")
+    changelog = run_git_cliff(version="1.2.0", pull=False)
+    assert "Added new feature" in changelog
+    assert (
+        "Fixed backported bug" not in changelog
+    ), "An abbreviated hash must resolve to the commit object, not a branch."
 
 
 def test_bugfix_release_keeps_cherry_picked_fix(git_repo):
