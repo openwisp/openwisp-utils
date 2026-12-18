@@ -617,6 +617,14 @@ select {
   padding: 15px 10px 15px 65px;
   background-position: 40px 17px;
 }
+#main ul.messagelist li a:link,
+#main ul.messagelist li a:visited {
+  text-decoration: underline;
+}
+#main ul.messagelist a:hover,
+#main ul.messagelist a:focus {
+  color: var(--ow-link-hover);
+}
 
 /* hide first delete link, hide save and add anoher */
 #main .submit-row:first-child .deletelink-box,
