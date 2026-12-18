@@ -1,4 +1,5 @@
 import importlib.resources as pkg_resources
+import logging
 import os
 import re
 import string
@@ -8,11 +9,22 @@ import tempfile
 
 import questionary
 
-from .constants import ISSUE_REFERENCE_KEYWORDS, MARKDOWN_HEADING
-from .utils import _call_docstrfmt
+from .constants import ISSUE_REFERENCE_KEYWORDS, MAIN_BRANCHES, MARKDOWN_HEADING
+from .utils import (
+    _call_docstrfmt,
+    branch_exists,
+    get_current_branch,
+    remote_branch_exists,
+)
 
+logger = logging.getLogger(__name__)
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
+FEATURE_TAG_PATTERN = re.compile(r"v?(\d+)\.(\d+)\.0")
+CHERRY_PICK_PATTERN = re.compile(
+    r"^\(cherry picked from commit ([0-9a-f]{7,40})\)$",
+    re.IGNORECASE | re.MULTILINE,
+)
 # After docstrfmt, '=' starts a parent-level section and '-' starts a sibling
 # release-level section. Leave any explicit targets attached to their heading.
 RST_HEADING_START = r"\n\n(?:\.\. _[^\n]+:[ \t]*\n\n)*\S[^\n]*\n"
@@ -56,6 +68,187 @@ def find_cliff_config():
         return None
 
 
+def _get_latest_feature_release_tag():
+    result = subprocess.run(
+        ["git", "tag", "--merged", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    latest = None
+    for tag in result.stdout.splitlines():
+        tag = tag.strip()
+        match = FEATURE_TAG_PATTERN.fullmatch(tag)
+        if not match:
+            continue
+        version = (int(match.group(1)), int(match.group(2)))
+        if latest is None or version > latest[0]:
+            branch = f"{match.group(1)}.{match.group(2)}"
+            latest = (version, tag, branch)
+    if latest is None:
+        return None, None
+    return latest[1], latest[2]
+
+
+def _get_stable_branch_ref(branch_name):
+    remote_ref = f"refs/remotes/origin/{branch_name}"
+    local_ref = f"refs/heads/{branch_name}"
+    origin = subprocess.run(
+        ["git", "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    remote_confirmed_absent = False
+    branch_errors = (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        RuntimeError,
+    )
+    if origin.returncode == 0:
+        try:
+            if remote_branch_exists(branch_name):
+                try:
+                    subprocess.run(
+                        [
+                            "git",
+                            "fetch",
+                            "--no-tags",
+                            "origin",
+                            f"+refs/heads/{branch_name}:{remote_ref}",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=30,
+                        check=True,
+                    )
+                except branch_errors as error:
+                    try:
+                        remote_confirmed_absent = not remote_branch_exists(branch_name)
+                    except branch_errors:
+                        remote_confirmed_absent = False
+                    if not remote_confirmed_absent:
+                        logger.warning(
+                            f"Warning: Failed to fetch stable branch "
+                            f"'{branch_name}': {error}"
+                        )
+            else:
+                remote_confirmed_absent = True
+        except branch_errors as error:
+            logger.warning(
+                f"Warning: Failed to fetch stable branch '{branch_name}': {error}"
+            )
+    if not remote_confirmed_absent:
+        result = subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", remote_ref],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if result.returncode > 1:
+            raise subprocess.CalledProcessError(result.returncode, result.args)
+        if result.returncode == 0:
+            return remote_ref
+    if branch_exists(branch_name):
+        return local_ref
+    return None
+
+
+def _resolve_commit_hash(commit_hash):
+    disambiguated = subprocess.run(
+        ["git", "rev-parse", f"--disambiguate={commit_hash}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    candidates = [
+        line.strip()
+        for line in disambiguated.stdout.splitlines()
+        if len(line.strip()) == 40
+    ]
+    if disambiguated.returncode != 0 or not candidates:
+        return None
+    checked = subprocess.run(
+        ["git", "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+        input="\n".join(candidates) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if checked.returncode != 0:
+        return None
+    commits = []
+    for line in checked.stdout.splitlines():
+        object_type, _, object_name = line.partition(" ")
+        if object_type == "commit" and len(object_name) == 40:
+            commits.append(object_name.lower())
+    if len(commits) == 1:
+        return commits[0]
+    return None
+
+
+def get_backported_commits():
+    try:
+        if get_current_branch() not in MAIN_BRANCHES:
+            return []
+        latest_tag, stable_branch = _get_latest_feature_release_tag()
+        if not latest_tag:
+            return []
+        stable_ref = _get_stable_branch_ref(stable_branch)
+        if not stable_ref:
+            return []
+        shallow = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        if shallow.stdout.strip() == "true":
+            logger.warning(
+                "Warning: Automatic backport exclusion is skipped in shallow "
+                "repositories. Check for duplicate fixes during changelog review."
+            )
+            return []
+        result = subprocess.run(
+            [
+                "git",
+                "log",
+                "--encoding=UTF-8",
+                "--format=%B",
+                f"^refs/tags/{latest_tag}",
+                stable_ref,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+    except subprocess.CalledProcessError as error:
+        logger.warning(f"Warning: Failed to detect backported commits: {error}")
+        return []
+    commits = []
+    for match in CHERRY_PICK_PATTERN.finditer(result.stdout):
+        commit_hash = match.group(1).lower()
+        if len(commit_hash) < 40:
+            resolved_hash = _resolve_commit_hash(commit_hash)
+            if not resolved_hash:
+                logger.warning(
+                    f"Warning: Could not resolve cherry-picked commit '{commit_hash}'."
+                )
+                continue
+            commit_hash = resolved_hash
+        if commit_hash not in commits:
+            commits.append(commit_hash)
+    return commits
+
+
 def run_git_cliff(version=None, *, pull=True):
     """Runs git-cliff for untagged commits on the current branch."""
     config_path = find_cliff_config()
@@ -86,6 +279,17 @@ def run_git_cliff(version=None, *, pull=True):
             "--config",
             config_path,
         ]
+        backported_commits = get_backported_commits()
+        if backported_commits:
+            skip_commits = []
+            configured_skip = os.environ.get("GIT_CLIFF_SKIP_COMMIT")
+            if configured_skip:
+                skip_commits.append(configured_skip)
+            for commit_hash in backported_commits:
+                if commit_hash not in skip_commits:
+                    skip_commits.append(commit_hash)
+            for commit_hash in skip_commits:
+                cmd.extend(["--skip-commit", commit_hash])
         if version:
             cmd.extend(["--tag", version])
 

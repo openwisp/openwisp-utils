@@ -12,3 +12,4 @@ ISSUE_REFERENCE_KEYWORDS = (
 )
 
 MARKDOWN_HEADING = r" {0,3}##[ \t]+"
+MAIN_BRANCHES = ("master", "main")
