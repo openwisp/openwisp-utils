@@ -4,8 +4,17 @@ import tempfile
 from os import path
 from unittest.mock import patch
 
-from django.test import TestCase
-from openwisp_utils.qa import check_commit_message, check_migration_name
+from django.conf import settings
+from django.core import checks
+from django.core.management.base import SystemCheckError
+from django.db import connections
+from django.test import TestCase, TransactionTestCase
+from django.test.utils import override_system_checks
+from openwisp_utils.qa import (
+    check_commit_message,
+    check_migration_name,
+    check_pending_migrations,
+)
 from openwisp_utils.tests import capture_stderr, capture_stdout
 
 MIGRATIONS_DIR = path.join(
@@ -72,6 +81,37 @@ class TestQa(TestCase):
                 self.assertIn(message, captured_output.getvalue())
             else:
                 self.fail("SystemExit not raised")
+
+    @patch("django.core.management.call_command")
+    def test_check_pending_migrations_uses_in_memory_db(self, call_command):
+        databases = {
+            "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": "local.db"},
+            "gis": {
+                "ENGINE": "django.contrib.gis.db.backends.spatialite",
+                "NAME": "gis.db",
+            },
+            "other": {"ENGINE": "django.db.backends.postgresql", "NAME": "pg"},
+        }
+        names_during_call = {}
+
+        def record_names(*args, **kwargs):
+            for alias, database in databases.items():
+                names_during_call[alias] = database["NAME"]
+
+        call_command.side_effect = record_names
+        with patch.object(settings, "DATABASES", databases):
+            check_pending_migrations("first second")
+        self.assertEqual(
+            names_during_call,
+            {"default": ":memory:", "gis": ":memory:", "other": "pg"},
+        )
+        # original names are restored afterwards
+        self.assertEqual(databases["default"]["NAME"], "local.db")
+        self.assertEqual(databases["gis"]["NAME"], "gis.db")
+        self.assertEqual(databases["other"]["NAME"], "pg")
+        call_command.assert_called_once_with(
+            "makemigrations", "--dry-run", "first", "second", skip_checks=False
+        )
 
     def test_qa_call_check_commit_message_pass(self):
         options = [
@@ -634,3 +674,28 @@ class TestQa(TestCase):
             self.assertIn(
                 "./file with spaces.py needs newline at the end", result.stdout
             )
+
+
+class TestCheckPendingMigrations(TransactionTestCase):
+    def test_open_connection_switches_to_in_memory_db(self):
+        connection = connections["default"]
+        connection.ensure_connection()
+        files_during_call = []
+
+        def record_db_file(*args, **kwargs):
+            with connections["default"].cursor() as cursor:
+                cursor.execute("PRAGMA database_list")
+                files_during_call.append(cursor.fetchone()[2])
+
+        with patch("django.core.management.call_command", record_db_file):
+            check_pending_migrations()
+        # an empty file name means SQLite is using an in-memory database
+        self.assertEqual(files_during_call, [""])
+
+    def test_system_checks_are_run(self):
+        def failing_check(app_configs, **kwargs):
+            return [checks.Error("dummy error", id="test.E001")]
+
+        with override_system_checks([failing_check]):
+            with self.assertRaises(SystemCheckError):
+                check_pending_migrations()
