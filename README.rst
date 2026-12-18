@@ -9,12 +9,8 @@ openwisp-utils
     :target: https://coveralls.io/github/openwisp/openwisp-utils
     :alt: Test coverage
 
-.. image:: https://img.shields.io/librariesio/release/github/openwisp/openwisp-utils
-    :target: https://libraries.io/github/openwisp/openwisp-utils#repository_dependencies
-    :alt: Dependency monitoring
-
 .. image:: https://badge.fury.io/py/openwisp-utils.svg
-    :target: http://badge.fury.io/py/openwisp-utils
+    :target: https://pypi.org/project/openwisp-utils/
     :alt: pypi
 
 .. image:: https://pepy.tech/badge/openwisp-utils
@@ -24,10 +20,6 @@ openwisp-utils
 .. image:: https://img.shields.io/gitter/room/nwjs/nw.js.svg?style=flat-square
     :target: https://gitter.im/openwisp/general
     :alt: support chat
-
-.. image:: https://img.shields.io/badge/code%20style-black-000000.svg
-    :target: https://pypi.org/project/black/
-    :alt: code style: black
 
 ----
 
