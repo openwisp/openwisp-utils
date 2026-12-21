@@ -207,15 +207,19 @@ function setArrowButtonVisibility() {
 
 function alignFilterControls() {
   var controls = document.querySelector(".filters-control");
-  var lastFilter = slider.querySelector(".slider > :last-child .filter-title");
-  if (!controls || !lastFilter) {
+  var heading = document.querySelector("#ow-changelist-filter h2");
+  var lastFilter = slider.querySelector(
+    ".slider > :last-child :is(.filter-title, .select2-container)",
+  );
+  if (!controls || !heading || !lastFilter) {
     return;
   }
   controls.style.marginRight = "";
   if (slider.scrollWidth <= slider.clientWidth) {
-    var gap =
-      controls.getBoundingClientRect().right - lastFilter.getBoundingClientRect().right;
-    controls.style.marginRight = Math.max(gap, 0) + "px";
+    var rect = controls.getBoundingClientRect();
+    var gap = rect.right - lastFilter.getBoundingClientRect().right;
+    var room = rect.left - heading.getBoundingClientRect().right - 20;
+    controls.style.marginRight = Math.max(Math.min(gap, room), 0) + "px";
   }
 }
 
