@@ -25,6 +25,9 @@ var gettext;
           return v;
         };
       add_clear_button();
+      if (slider) {
+        new ResizeObserver(alignFilterControls).observe(slider);
+      }
     },
     false,
   );
@@ -199,6 +202,20 @@ function setArrowButtonVisibility() {
     rightArrow.classList.add("force-inactive");
   } else {
     rightArrow.classList.remove("force-inactive");
+  }
+}
+
+function alignFilterControls() {
+  var controls = document.querySelector(".filters-control");
+  var lastFilter = slider.querySelector(".slider > :last-child .filter-title");
+  if (!controls || !lastFilter) {
+    return;
+  }
+  controls.style.marginRight = "";
+  if (slider.scrollWidth <= slider.clientWidth) {
+    var gap =
+      controls.getBoundingClientRect().right - lastFilter.getBoundingClientRect().right;
+    controls.style.marginRight = Math.max(gap, 0) + "px";
   }
 }
 
