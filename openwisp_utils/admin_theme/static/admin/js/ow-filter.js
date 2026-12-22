@@ -24,7 +24,6 @@ var gettext;
         function (v) {
           return v;
         };
-      add_clear_button();
       if (slider) {
         new ResizeObserver(alignFilterControls).observe(slider);
       }
@@ -441,24 +440,4 @@ function filterHandlers() {
     }
     window.location.href = window.location.pathname + queryParams;
   });
-}
-
-function add_clear_button() {
-  /*
-  Some django versions do not support filter clear functionality
-  */
-  var path = window.location.href.split("?");
-  if (
-    path.length > 1 &&
-    path[1] != "" &&
-    !document.querySelector("#changelist-filter-clear")
-  ) {
-    var button = document.createElement("h3");
-    button.setAttribute("id", "changelist-filter-clear");
-    var link = document.createElement("a");
-    link.setAttribute("href", path[0]);
-    link.innerText = gettext("Clear all filters");
-    button.appendChild(link);
-    document.querySelector(".filters-control").prepend(button);
-  }
 }

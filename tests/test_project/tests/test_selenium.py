@@ -549,6 +549,15 @@ class TestBasicFilter(SeleniumTestMixin, ChannelsLiveServerTestCase, CreateMixin
         self.assertFalse(overflows)
         self.assertAlmostEqual(gap, 0, delta=3)
 
+    def test_clear_filters_hidden_without_active_filters(self):
+        self.login()
+        url = reverse("admin:test_project_shelf_changelist")
+        for query in ["q=shelf", "o=1", "p=1"]:
+            with self.subTest(query):
+                self.open(f"{url}?{query}")
+                self.wait_for_visibility(By.CSS_SELECTOR, ".filters-control")
+                self.assertFalse(self.check_exists_by_id("changelist-filter-clear"))
+
 
 @tag("selenium_tests")
 class TestInputFilters(SeleniumTestMixin, CreateMixin, ChannelsLiveServerTestCase):
