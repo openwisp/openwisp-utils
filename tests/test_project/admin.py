@@ -12,6 +12,7 @@ from openwisp_utils.admin import (
     HelpTextStackedInline,
     ReadOnlyAdmin,
     ReceiveUrlAdmin,
+    Select2AdminMixin,
     TimeReadonlyAdminMixin,
 )
 from openwisp_utils.admin_theme.filters import (
@@ -159,7 +160,8 @@ class BookInline(admin.TabularInline):
 
 
 @admin.register(Shelf)
-class ShelfAdmin(TimeReadonlyAdminMixin, admin.ModelAdmin):
+class ShelfAdmin(Select2AdminMixin, TimeReadonlyAdminMixin, admin.ModelAdmin):
+    select2_fields = ("books_type",)
     # DO NOT CHANGE: used for testing filters
     list_filter = [
         ShelfFilter,

@@ -1,7 +1,9 @@
 from django.contrib.admin import ModelAdmin, StackedInline
-from django.core.exceptions import FieldError
+from django.core.checks import Error
+from django.core.exceptions import FieldDoesNotExist, FieldError
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from openwisp_utils.widgets import Select2Widget
 
 
 class TimeReadonlyAdminMixin(object):
@@ -236,6 +238,59 @@ class ReceiveUrlAdmin(ModelAdmin):
         js = ("admin/js/jquery.init.js", "openwisp-utils/js/receive_url.js")
 
     receive_url.short_description = _("URL")
+
+
+class Select2AdminMixin:
+    """Renders the choice fields listed in `select2_fields` as select2 fields.
+
+    Works on both `ModelAdmin` and inline classes.
+    """
+
+    select2_fields = ()
+
+    def check(self, **kwargs):
+        return [*super().check(**kwargs), *self._check_select2_fields()]
+
+    def _check_select2_fields(self):
+        """Ensure `select2_fields` only refers to existing choice fields.
+
+        Applying the widget to a field without choices would render a
+        plain text input as an empty select2 field, silently dropping the
+        value of the field from the form.
+        """
+        errors = []
+        for field_name in self.select2_fields:
+            try:
+                field = self.model._meta.get_field(field_name)
+            except FieldDoesNotExist:
+                errors.append(
+                    Error(
+                        f"The value of 'select2_fields' refers to '{field_name}', "
+                        f"which is not a field of '{self.model._meta.label}'.",
+                        obj=self.__class__,
+                        id="openwisp_utils.E001",
+                    )
+                )
+                continue
+            if not field.choices:
+                errors.append(
+                    Error(
+                        f"The value of 'select2_fields' refers to '{field_name}', "
+                        "which is not a field with choices.",
+                        hint=(
+                            "'select2_fields' can only be used on fields which"
+                            " define 'choices'."
+                        ),
+                        obj=self.__class__,
+                        id="openwisp_utils.E002",
+                    )
+                )
+        return errors
+
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        if db_field.name in self.select2_fields:
+            kwargs["widget"] = Select2Widget
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
 
 
 class HelpTextStackedInline(StackedInline):

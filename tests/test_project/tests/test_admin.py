@@ -11,7 +11,12 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils.timezone import now, timedelta
 from freezegun import freeze_time
-from openwisp_utils.admin import CopyableFieldError, CopyableFieldsAdmin, ReadOnlyAdmin
+from openwisp_utils.admin import (
+    CopyableFieldError,
+    CopyableFieldsAdmin,
+    ReadOnlyAdmin,
+    Select2AdminMixin,
+)
 from openwisp_utils.admin_theme import settings as admin_theme_settings
 from openwisp_utils.admin_theme.apps import OpenWispAdminThemeConfig, _staticfy
 from openwisp_utils.admin_theme.checks import admin_theme_settings_checks
@@ -21,6 +26,7 @@ from openwisp_utils.admin_theme.filters import (
     SimpleInputFilter,
     SubFilterMixin,
 )
+from openwisp_utils.widgets import Select2Widget
 
 from ..admin import BookAdmin, CreatedSubFilter, ProjectAdmin, ShelfAdmin
 from ..models import (
@@ -923,3 +929,92 @@ class TestAdmin(AdminTestMixin, CreateMixin, TestCase):
         with self.subTest("No list editable"):
             response = self.client.get(url)
             self.assertNotContains(response, 'name="_save"')
+
+
+class TestSelect2Admin(AdminTestMixin, CreateMixin, TestCase):
+    shelf_model = Shelf
+
+    def _get_formfield(self, model_admin, field_name="books_type"):
+        db_field = model_admin.model._meta.get_field(field_name)
+        return model_admin.formfield_for_choice_field(db_field, HttpRequest())
+
+    def test_widget_applied_only_to_listed_fields(self):
+        model_admin = ShelfAdmin(Shelf, self.site)
+
+        with self.subTest("field listed in select2_fields"):
+            self.assertIsInstance(
+                self._get_formfield(model_admin).widget, Select2Widget
+            )
+
+        with self.subTest("field not listed in select2_fields"):
+            with patch.object(ShelfAdmin, "select2_fields", ()):
+                widget = self._get_formfield(model_admin).widget
+            self.assertNotIsInstance(widget, Select2Widget)
+
+    def test_widget_applied_on_inline(self):
+        class ShelfInline(Select2AdminMixin, admin.TabularInline):
+            model = Shelf
+            select2_fields = ("books_type",)
+
+        inline = ShelfInline(User, self.site)
+        self.assertIsInstance(self._get_formfield(inline).widget, Select2Widget)
+
+    def test_widget_attrs(self):
+        with self.subTest("marker class and theme are added"):
+            html = Select2Widget(choices=Shelf.TYPES).render("books_type", "HORROR")
+            self.assertIn('class="openwisp-select2"', html)
+            self.assertIn('data-theme="admin-autocomplete"', html)
+
+        with self.subTest("existing classes are preserved"):
+            widget = Select2Widget(attrs={"class": "custom"}, choices=Shelf.TYPES)
+            self.assertIn('class="custom openwisp-select2"', widget.render("f", None))
+
+        # django's autocomplete.js initializes ".admin-autocomplete" with an
+        # AJAX data source which does not exist for choice fields.
+        with self.subTest("django autocomplete class is not reused"):
+            attrs = Select2Widget().build_attrs({})
+            self.assertNotIn("admin-autocomplete", attrs["class"])
+
+    def test_widget_media(self):
+        media = str(Select2Widget().media)
+        for asset in [
+            "admin/css/vendor/select2/select2",
+            "admin/css/autocomplete.css",
+            "admin/js/vendor/jquery/jquery",
+            "admin/js/vendor/select2/select2.full",
+            "admin/js/jquery.init.js",
+            "openwisp-utils/js/select2.js",
+        ]:
+            with self.subTest(asset=asset):
+                self.assertIn(asset, media)
+
+    def test_change_form_renders_select2_field(self):
+        shelf = self._create_shelf(books_type="HORROR")
+        response = self.client.get(
+            reverse("admin:test_project_shelf_change", args=[shelf.pk])
+        )
+        self.assertContains(response, "openwisp-select2")
+        self.assertContains(response, "openwisp-utils/js/select2.js")
+
+    def test_checks(self):
+        with self.subTest("valid choice field returns no errors"):
+            self.assertEqual(ShelfAdmin(Shelf, self.site)._check_select2_fields(), [])
+
+        with self.subTest("unknown field is reported"):
+            with patch.object(ShelfAdmin, "select2_fields", ("invalid",)):
+                errors = ShelfAdmin(Shelf, self.site)._check_select2_fields()
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0].id, "openwisp_utils.E001")
+            self.assertIn("not a field of", errors[0].msg)
+
+        with self.subTest("field without choices is reported"):
+            with patch.object(ShelfAdmin, "select2_fields", ("name",)):
+                errors = ShelfAdmin(Shelf, self.site)._check_select2_fields()
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0].id, "openwisp_utils.E002")
+            self.assertIn("not a field with choices", errors[0].msg)
+
+        with self.subTest("errors are returned by check()"):
+            with patch.object(ShelfAdmin, "select2_fields", ("invalid",)):
+                errors = ShelfAdmin(Shelf, self.site).check()
+            self.assertIn("openwisp_utils.E001", [error.id for error in errors])
