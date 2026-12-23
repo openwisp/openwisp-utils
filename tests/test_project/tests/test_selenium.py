@@ -705,7 +705,27 @@ class TestAutocompleteFilter(
             self.web_driver.page_source,
         )
         self.wait_for_presence(By.CSS_SELECTOR, filter_css_selector).click()
-        self.wait_for_presence(By.CSS_SELECTOR, ".select2-container--open")
+        dropdown = self.wait_for_presence(
+            By.CSS_SELECTOR, ".auto-filter-choices .select2-dropdown"
+        )
+        self.assertNotEqual(dropdown.value_of_css_property("box-shadow"), "none")
+        highlighted_option = self.find_element(
+            By.CSS_SELECTOR, ".select2-results__option--highlighted"
+        )
+        selected_background = self.web_driver.execute_script(
+            "const element = document.createElement('span');"
+            "element.style.backgroundColor = "
+            "'var(--ow-selected-filter-option-bg)';"
+            "document.body.append(element);"
+            "const background = getComputedStyle(element).backgroundColor;"
+            "element.remove();"
+            "return background;"
+        )
+        self.assertNotEqual(selected_background, "rgba(0, 0, 0, 0)")
+        self.assertEqual(
+            highlighted_option.value_of_css_property("background-color"),
+            selected_background,
+        )
         self.wait_for_presence(
             By.XPATH, f'//*[contains(text(), "{horror_shelf.name}")]'
         )
