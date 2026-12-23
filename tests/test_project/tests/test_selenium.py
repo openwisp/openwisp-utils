@@ -954,6 +954,38 @@ class TestSubFilter(SeleniumTestMixin, CreateMixin, ChannelsLiveServerTestCase):
 
 
 @tag("selenium_tests")
+class TestSelect2Widget(SeleniumTestMixin, CreateMixin, ChannelsLiveServerTestCase):
+    shelf_model = Shelf
+
+    def test_select2_choice_field(self):
+        shelf = self._create_shelf(name="test-select2", books_type="HORROR")
+        self.login()
+        self.open(reverse("admin:test_project_shelf_change", args=[shelf.pk]))
+        # select2 hides the original field and renders its own container
+        self.wait_for_presence(
+            By.CSS_SELECTOR, "select.openwisp-select2.select2-hidden-accessible"
+        )
+        container = self.find_element(
+            By.CSS_SELECTOR, "#select2-id_books_type-container"
+        )
+
+        with self.subTest("The stored value is shown"):
+            self.assertEqual(container.text, "Horror")
+
+        with self.subTest("A different choice can be selected and saved"):
+            container.click()
+            self.wait_for_presence(By.CSS_SELECTOR, ".select2-container--open")
+            self.find_element(
+                By.XPATH,
+                '//ul[@id="select2-id_books_type-results"]/li[text()="Romance"]',
+            ).click()
+            self.find_element(By.NAME, "_save").click()
+            self.wait_for_admin_success_message()
+            shelf.refresh_from_db()
+            self.assertEqual(shelf.books_type, "Romance")
+
+
+@tag("selenium_tests")
 class TestFirefoxSeleniumHelpers(SeleniumTestMixin, ChannelsLiveServerTestCase):
     def setUp(self):
         super().setUp()
