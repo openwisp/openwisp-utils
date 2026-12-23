@@ -22,6 +22,11 @@
 #changelist-filter-clear {
   margin: 0px;
 }
+#ow-changelist-filter #changelist-filter-clear a:hover,
+#ow-changelist-filter #changelist-filter-clear a:focus {
+  color: var(--ow-color-fg-darker);
+  text-decoration: none;
+}
 #ow-apply-filter {
   font-size: 13px;
   font-weight: 500;

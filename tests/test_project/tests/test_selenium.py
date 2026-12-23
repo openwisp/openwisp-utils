@@ -525,6 +525,39 @@ class TestBasicFilter(SeleniumTestMixin, ChannelsLiveServerTestCase, CreateMixin
                 paginator.get_attribute("innerText").splitlines()[-1], "1 book"
             )
 
+    def test_filter_controls_aligned_with_last_autocomplete_filter(self):
+        self.web_driver.set_window_size(2600, 900)
+        self.login()
+        url = reverse("admin:test_project_shelf_changelist")
+        self.open(f"{url}?books_type__exact=HORROR")
+        self.wait_for_visibility(By.CSS_SELECTOR, ".auto-filter .select2-selection")
+        self.web_driver.execute_async_script(
+            "const done = arguments[0]; setTimeout(done, 500);"
+        )
+        gap, overflows = self.web_driver.execute_script("""
+            const slider = document.querySelector(".ow-filter-slider");
+            const last = slider.querySelector(
+                ".slider > :last-child .select2-container"
+            );
+            const controls = document.querySelector(".filters-control");
+            return [
+                controls.getBoundingClientRect().right
+                    - last.getBoundingClientRect().right,
+                slider.scrollWidth > slider.clientWidth,
+            ];
+            """)
+        self.assertFalse(overflows)
+        self.assertAlmostEqual(gap, 0, delta=3)
+
+    def test_clear_filters_hidden_without_active_filters(self):
+        self.login()
+        url = reverse("admin:test_project_shelf_changelist")
+        for query in ["q=shelf", "o=1", "p=1"]:
+            with self.subTest(query):
+                self.open(f"{url}?{query}")
+                self.wait_for_visibility(By.CSS_SELECTOR, ".filters-control")
+                self.assertFalse(self.check_exists_by_id("changelist-filter-clear"))
+
 
 @tag("selenium_tests")
 class TestInputFilters(SeleniumTestMixin, CreateMixin, ChannelsLiveServerTestCase):
@@ -902,6 +935,22 @@ class TestSubFilter(SeleniumTestMixin, CreateMixin, ChannelsLiveServerTestCase):
             # Verify URL does NOT contain error page marker
             current_url = self.web_driver.current_url
             self.assertNotIn("&e=1", current_url)
+
+    def test_filter_controls_do_not_wrap_with_single_filter_group(self):
+        self.login()
+        url = reverse("admin:test_project_book_changelist")
+        self.open(f"{url}?shelf__books_type__exact=HORROR")
+        self.wait_for_visibility(By.CSS_SELECTOR, ".ow-filter.created-date")
+        height = self.web_driver.execute_script("""
+            document
+                .querySelectorAll(".slider > :not(.ow-filter-group)")
+                .forEach((filter) => filter.remove());
+            alignFilterControls();
+            return document
+                .querySelector("#ow-apply-filter")
+                .getBoundingClientRect().height;
+            """)
+        self.assertLess(height, 40, "Apply Filters button wrapped to two lines")
 
 
 @tag("selenium_tests")

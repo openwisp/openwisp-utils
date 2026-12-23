@@ -24,7 +24,9 @@ var gettext;
         function (v) {
           return v;
         };
-      add_clear_button();
+      if (slider) {
+        new ResizeObserver(alignFilterControls).observe(slider);
+      }
     },
     false,
   );
@@ -199,6 +201,24 @@ function setArrowButtonVisibility() {
     rightArrow.classList.add("force-inactive");
   } else {
     rightArrow.classList.remove("force-inactive");
+  }
+}
+
+function alignFilterControls() {
+  var controls = document.querySelector(".filters-control");
+  var heading = document.querySelector("#ow-changelist-filter h2");
+  var lastFilter = slider.querySelector(
+    ".slider > :last-child :is(.filter-title, .select2-container)",
+  );
+  if (!controls || !heading || !lastFilter) {
+    return;
+  }
+  controls.style.marginRight = "";
+  if (slider.scrollWidth <= slider.clientWidth) {
+    var rect = controls.getBoundingClientRect();
+    var gap = rect.right - lastFilter.getBoundingClientRect().right;
+    var room = rect.left - heading.getBoundingClientRect().right - 20;
+    controls.style.marginRight = Math.max(Math.min(gap, room), 0) + "px";
   }
 }
 
@@ -420,24 +440,4 @@ function filterHandlers() {
     }
     window.location.href = window.location.pathname + queryParams;
   });
-}
-
-function add_clear_button() {
-  /*
-  Some django versions do not support filter clear functionality
-  */
-  var path = window.location.href.split("?");
-  if (
-    path.length > 1 &&
-    path[1] != "" &&
-    !document.querySelector("#changelist-filter-clear")
-  ) {
-    var button = document.createElement("h3");
-    button.setAttribute("id", "changelist-filter-clear");
-    var link = document.createElement("a");
-    link.setAttribute("href", path[0]);
-    link.innerText = gettext("Clear all filters");
-    button.appendChild(link);
-    document.querySelector(".filters-control").prepend(button);
-  }
 }
