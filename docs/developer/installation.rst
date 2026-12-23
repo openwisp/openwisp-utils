@@ -116,6 +116,26 @@ Run quality assurance tests with:
 
     ./run-qa-checks
 
+Optional django-reversion Dependency
+------------------------------------
+
+OpenWISP modules that use django-reversion can install it through the
+shared ``reversion`` extra:
+
+.. code-block:: shell
+
+    pip install "openwisp-utils[reversion]"
+
+This extra provides a centrally maintained dependency constraint without
+changing the base installation requirements. It is also included in
+``openwisp-utils[all]``.
+
+After a compatible openwisp-utils release, remove a direct requirement
+only if the shared version range meets your project's needs. The extra
+allows 6.4.x for compatibility with existing installations. Projects that
+require the ``VersionAdmin`` permission fixes must keep a direct
+``django-reversion>=6.5.2`` requirement alongside either extra.
+
 Alternative Sources
 -------------------
 

@@ -14,5 +14,5 @@ fi
 
 python -m pip install -U pip wheel setuptools
 python -m pip install -U -r requirements-test.txt
-python -m pip install -e '.[qa,rest,selenium,celery,channels,releaser]'
+python -m pip install -e '.[qa,rest,selenium,celery,channels,releaser,reversion]'
 python -m pip install "${DJANGO_VERSION:?Set DJANGO_VERSION to a CI matrix value}"
