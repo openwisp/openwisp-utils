@@ -208,6 +208,9 @@ It accepts an optional ``--migration-module`` flag indicating the django
 app name that should be passed to ``./manage.py makemigrations``, e.g.:
 ``./manage.py makemigrations $MIGRATION_MODULE``.
 
+The check runs against in-memory SQLite databases, so it is not affected
+by the migration history of the local development database.
+
 .. _utils_checkrst:
 
 ``checkrst``
