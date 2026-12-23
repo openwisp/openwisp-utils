@@ -166,6 +166,29 @@ class TestSeleniumMixinWaitHelpers(SimpleTestCase):
         with self.assertRaises(TimeoutException):
             SeleniumTestMixin.wait_until(helper, lambda driver: False, timeout=0)
 
+    def test_open_passes_timeout_to_wait_until_page_ready(self):
+        helper = type(
+            "Helper",
+            (),
+            {
+                "web_driver": object(),
+                "live_server_url": "http://testserver",
+                "_wait_until_page_ready": Mock(),
+            },
+        )()
+        driver = Mock()
+        SeleniumTestMixin.open(
+            helper,
+            "/example/",
+            html_container="#content",
+            driver=driver,
+            timeout=20,
+        )
+        driver.get.assert_called_once_with("http://testserver/example/")
+        helper._wait_until_page_ready.assert_called_once_with(
+            driver=driver, html_container="#content", timeout=20
+        )
+
     def test_wait_for_script_uses_wait_until_and_passes_script_arguments(self):
         driver = Mock()
         helper = Mock()

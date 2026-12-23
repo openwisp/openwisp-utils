@@ -299,7 +299,9 @@ class SeleniumTestMixin:
         """
         driver = driver or self.web_driver
         driver.get(f"{self.live_server_url}{url}")
-        self._wait_until_page_ready(driver=driver, html_container=html_container)
+        self._wait_until_page_ready(
+            driver=driver, html_container=html_container, timeout=timeout
+        )
 
     def _wait_until_page_ready(
         self, html_container="#main-content", timeout=5, driver=None
