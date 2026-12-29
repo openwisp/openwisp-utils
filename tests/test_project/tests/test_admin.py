@@ -722,7 +722,6 @@ class TestAdmin(AdminTestMixin, CreateMixin, TestCase):
                 "GNU General Public License version 3</a>.</p>",
                 html=True,
             )
-
             self.assertContains(response, "<strong>OS version:</strong>")
             self.assertContains(response, "<strong>Kernel version:</strong>")
             self.assertContains(response, "<strong>Hardware platform:</strong>")
