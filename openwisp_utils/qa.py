@@ -104,7 +104,8 @@ def check_commit_message():
         )
     else:
         # ensure there's a capital letter after the prefix
-        suffix = short_desc[prefix.end() :].strip()
+        prefix_end = prefix.end()
+        suffix = short_desc[prefix_end:].strip()
         if not suffix:
             errors.append("please add a short description after the prefix")
         elif not suffix[0].isupper():
