@@ -57,20 +57,23 @@
 .auto-filter-choices {
   display: block;
   border: none;
+  pointer-events: none;
 }
-.auto-filter-choices .select2-container--open {
+.select2-container.select2-container--open.ow-auto-filter-positioned {
   border: none !important;
-  top: 17px !important;
-  left: 0 !important;
+  margin-top: 0 !important;
+  pointer-events: auto;
+  position: fixed !important;
+  z-index: 4;
 }
-.auto-filter-choices .select2-search--dropdown {
+.ow-auto-filter-positioned .select2-search--dropdown {
   background: var(--body-bg) !important;
 }
-.auto-filter-choices .select2-search__field:focus {
+.ow-auto-filter-positioned .select2-search__field:focus {
   border-color: var(--ow-active-filter-title);
   outline: none;
 }
-.auto-filter-choices .select2-dropdown--below {
+.ow-auto-filter-positioned .select2-dropdown--below {
   border-radius: 0.35rem;
   width: min-content;
   background: var(--body-bg);
@@ -81,11 +84,11 @@
   box-shadow: 0px 1px 4px #00000040;
   overflow-y: auto;
 }
-.auto-filter-choices .select2-results ul {
+.ow-auto-filter-positioned .select2-results ul {
   margin: 0;
   padding: 0;
 }
-.auto-filter-choices .select2-results li {
+.ow-auto-filter-positioned .select2-results li {
   margin: 0.12rem;
   list-style-type: none;
   color: var(--ow-color-fg-dark);
@@ -96,15 +99,17 @@
     color 0.15s,
     background 0.15s;
 }
-.auto-filter-choices .select2-results__option {
+.ow-auto-filter-positioned .select2-results__option {
   padding: 0.5rem 0.75rem !important;
 }
-.auto-filter-choices
-  .select2-container--admin-autocomplete
-  .select2-results__option--highlighted[aria-selected],
-.auto-filter-choices
-  .select2-container--admin-autocomplete
+.ow-auto-filter-positioned.select2-container--admin-autocomplete
   .select2-results__option[aria-selected="true"] {
   color: var(--ow-selected-filter-option-text) !important;
   background: var(--ow-selected-filter-option-bg) !important;
+}
+.ow-auto-filter-positioned.select2-container--admin-autocomplete
+  .select2-results__option--highlighted[aria-selected="false"] {
+  color: var(--ow-filter-option-hover-text) !important;
+  background: var(--ow-filter-option-hover-bg) !important;
+  text-decoration: underline;
 }

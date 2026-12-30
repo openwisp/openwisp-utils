@@ -660,7 +660,10 @@ class TestAutocompleteFilter(
         select_id = "id-shelf__id-dal-filter"
         filter_css_selector = f"#select2-{select_id}-container"
         filter_options = f'//*[@id="select2-{select_id}-results"]/li'
-        filter_option_xpath = f'//*[@id="select2-{select_id}-results"]/li[2]'
+        filter_option_xpath = (
+            f'//*[@id="select2-{select_id}-results"]'
+            f'/li[normalize-space(.)="{factual_shelf.name}"]'
+        )
 
         result_xpath = '//*[@id="result_list"]/tbody/tr/th/a[contains(text(), "{}")]'
         self.open(url)
@@ -673,32 +676,38 @@ class TestAutocompleteFilter(
         )
         self.wait_for_presence(By.CSS_SELECTOR, filter_css_selector).click()
         dropdown = self.wait_for_presence(
-            By.CSS_SELECTOR, ".auto-filter-choices .select2-dropdown"
+            By.CSS_SELECTOR, ".ow-auto-filter-positioned .select2-dropdown"
         )
         self.assertNotEqual(dropdown.value_of_css_property("box-shadow"), "none")
-        highlighted_option = self.find_element(
-            By.CSS_SELECTOR, ".select2-results__option--highlighted"
+        all_option = self.wait_for_presence(
+            By.CSS_SELECTOR, ".ow-auto-filter-all-option"
         )
-        selected_background = self.web_driver.execute_script(
-            "const element = document.createElement('span');"
-            "element.style.backgroundColor = "
-            "'var(--ow-selected-filter-option-bg)';"
-            "document.body.append(element);"
-            "const background = getComputedStyle(element).backgroundColor;"
-            "element.remove();"
-            "return background;"
-        )
-        self.assertNotEqual(selected_background, "rgba(0, 0, 0, 0)")
-        self.assertEqual(
-            highlighted_option.value_of_css_property("background-color"),
-            selected_background,
-        )
+        self.assertEqual(all_option.text, "All")
         self.wait_for_presence(
             By.XPATH, f'//*[contains(text(), "{horror_shelf.name}")]'
         )
         self.assertIn(horror_shelf.name, self.web_driver.page_source)
         self.assertIn(factual_shelf.name, self.web_driver.page_source)
         self.wait_for_presence(By.XPATH, filter_option_xpath).click()
+        self.wait_for_presence(By.CSS_SELECTOR, filter_css_selector).click()
+        open_dropdown = self.wait_for_presence(
+            By.CSS_SELECTOR, ".select2-container--open.ow-auto-filter-positioned"
+        )
+        self.web_driver.execute_async_script(
+            "const done = arguments[arguments.length - 1];"
+            "requestAnimationFrame(() => requestAnimationFrame(done));"
+        )
+        self.assertEqual(open_dropdown.value_of_css_property("position"), "fixed")
+        selection_bottom = self.web_driver.execute_script(
+            "return arguments[0].getBoundingClientRect().bottom;",
+            self.find_element(By.CSS_SELECTOR, filter_css_selector),
+        )
+        dropdown_top = self.web_driver.execute_script(
+            "return arguments[0].getBoundingClientRect().top;",
+            open_dropdown.find_element(By.CSS_SELECTOR, ".select2-dropdown"),
+        )
+        self.assertAlmostEqual(selection_bottom, dropdown_top, delta=2)
+        self.find_element(By.CSS_SELECTOR, filter_css_selector).click()
         self.web_driver.find_element(By.CSS_SELECTOR, "#ow-apply-filter").click()
         # Wait for page to settle
         self.wait_for(
@@ -716,6 +725,22 @@ class TestAutocompleteFilter(
         # "shelf" field is not nullable, therefore none option should be absent
         self.find_element(By.CSS_SELECTOR, filter_css_selector).click()
         self.find_element(By.CSS_SELECTOR, ".select2-container--open")
+        selected_option = self.wait_for_presence(By.XPATH, filter_option_xpath)
+        other_option = self.wait_for_presence(
+            By.XPATH,
+            f'//*[@id="select2-{select_id}-results"]'
+            f'/li[normalize-space(.)="{horror_shelf.name}"]',
+        )
+        self.assertEqual(other_option.get_attribute("aria-selected"), "false")
+        self.web_driver.execute_script(
+            "arguments[0].classList.add('select2-results__option--highlighted');",
+            other_option,
+        )
+        self.assertNotEqual(
+            selected_option.value_of_css_property("background-color"),
+            other_option.value_of_css_property("background-color"),
+            "The selected shelf and highlighted shelf should look different",
+        )
         for option in self.web_driver.find_elements(By.XPATH, filter_options):
             self.assertNotEqual(option.text, "-")
 
@@ -731,7 +756,10 @@ class TestAutocompleteFilter(
         )
         select_id = "id-owner_id-dal-filter"
         filter_css_selector = f"#select2-{select_id}-container"
-        filter_null_option_xpath = f'//*[@id="select2-{select_id}-results"]/li[1]'
+        filter_null_option_xpath = (
+            f'//*[@id="select2-{select_id}-results"]'
+            '/li[normalize-space(.)="-"]'
+        )
         result_xpath = '//*[@id="result_list"]/tbody/tr/th/a[contains(text(), "{}")]'
         self.open(url)
         self.assertIn(
@@ -745,6 +773,39 @@ class TestAutocompleteFilter(
         self.wait_for_presence(By.CSS_SELECTOR, ".select2-container--open")
         self.assertIn(self.admin.username, self.web_driver.page_source)
         self.assertIn(user.username, self.web_driver.page_source)
+        self.wait_for_visibility(By.CSS_SELECTOR, filter_css_selector).click()
+        self.wait_for_visibility(By.CSS_SELECTOR, filter_css_selector).click()
+        open_dropdown = self.wait_for_presence(
+            By.CSS_SELECTOR, ".select2-container--open.ow-auto-filter-positioned"
+        )
+        self.web_driver.execute_async_script(
+            "const done = arguments[arguments.length - 1];"
+            "requestAnimationFrame(() => requestAnimationFrame(done));"
+        )
+        selection_bottom = self.web_driver.execute_script(
+            "return arguments[0].getBoundingClientRect().bottom;",
+            self.find_element(By.CSS_SELECTOR, filter_css_selector),
+        )
+        dropdown_top = self.web_driver.execute_script(
+            "return arguments[0].getBoundingClientRect().top;",
+            open_dropdown.find_element(By.CSS_SELECTOR, ".select2-dropdown"),
+        )
+        self.assertAlmostEqual(selection_bottom, dropdown_top, delta=2)
+        self.wait_for_presence(
+            By.XPATH,
+            f'//*[@id="select2-{select_id}-results"]'
+            f'/li[normalize-space(.)="{self.admin.username}"]',
+        ).click()
+        self.wait_for_presence(By.CSS_SELECTOR, filter_css_selector).click()
+        self.wait_for_presence(
+            By.CSS_SELECTOR, ".ow-auto-filter-all-option"
+        ).click()
+        selection = self.find_element(By.CSS_SELECTOR, filter_css_selector)
+        self.wait_until(lambda driver: selection.text == "All")
+        self.assertEqual(selection.text, "All")
+        self.wait_for_presence(By.CSS_SELECTOR, filter_css_selector).click()
+        self.wait_until(lambda driver: selection.text == "All")
+        self.assertEqual(selection.text, "All")
         self.wait_for_presence(By.XPATH, filter_null_option_xpath).click()
         self._get_filter_button().click()
         self.assertIn("owner_id__isnull=true", self.web_driver.current_url)
