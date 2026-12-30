@@ -104,8 +104,10 @@ def check_commit_message():
         )
     else:
         # ensure there's a capital letter after the prefix
-        suffix = short_desc.replace(prefix.group(), "").strip()
-        if not suffix[0].isupper():
+        suffix = short_desc[prefix.end() :].strip()
+        if not suffix:
+            errors.append("please add a short description after the prefix")
+        elif not suffix[0].isupper():
             errors.append("please add a capital letter after the prefix")
     # default issue mentions
     issues = []
@@ -132,7 +134,7 @@ def check_commit_message():
                 )
             shot_desc_mentions = 0
             for issue in issues:
-                if re.search(r"\{}".format(issue), short_desc):
+                if _is_mentioned(issue, short_desc):
                     shot_desc_mentions += 1
             if shot_desc_mentions < 1:
                 errors.append(
@@ -146,7 +148,7 @@ def check_commit_message():
     if re.search(r"\#(\d+)", short_desc):
         mentions = 0
         for issue in issues:
-            if re.search(r"\{}".format(issue), short_desc):
+            if _is_mentioned(issue, short_desc):
                 mentions += 1
         if mentions < 1:
             errors.append(
@@ -175,6 +177,11 @@ def check_commit_message():
         sys.exit(1)
 
 
+def _is_mentioned(issue, short_desc):
+    """Whether ``short_desc`` mentions ``issue`` and not a longer number."""
+    return bool(re.search(r"{}\b".format(re.escape(issue)), short_desc))
+
+
 def _find_issue_mentions(message):
     """Looks for issue mentions in ``message``.
 
@@ -196,10 +203,14 @@ def _find_issue_mentions(message):
     # check if issue mentions are preceded with the right word
     good_mentions = 0
     for issue_location in issue_locations:
-        word = words[issue_location - 1]
-        issue = words[issue_location]
-        issue = issue.replace(".", "")
+        # keep the number only, so punctuation around it, such as the
+        # parentheses of "Closes (#123)", is not carried along
+        issue = "#{}".format(re.search(r"\#(\d+)", words[issue_location]).group(1))
         issues.append(issue)
+        # nothing precedes the first word, so it closes nothing
+        if issue_location == 0:
+            continue
+        word = words[issue_location - 1]
         # check whether issue is just being referred to
         if issue_location > 1:
             preceding_2words = "{} {}".format(

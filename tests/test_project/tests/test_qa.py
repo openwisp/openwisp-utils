@@ -129,6 +129,12 @@ class TestQa(TestCase):
                 "[feature] Allow device name to be configured as not unique #443\n\n"
                 "Unique device names can now be turned off.\n\nCloses #443.",
             ],
+            [
+                "commitcheck",
+                "--quiet",
+                "--message",
+                "[fix] Fixed the parsing of mentions #123\n\nCloses (#123).",
+            ],
         ]
         for option in options:
             with patch("argparse._sys.argv", option), self.subTest(option):
@@ -185,6 +191,13 @@ class TestQa(TestCase):
             ],
             # issue 136
             ["commitcheck", "--quiet", "--message", "[qa] Fixed issue #20"],
+            ["commitcheck", "--quiet", "--message", "[qa]"],
+            [
+                "commitcheck",
+                "--quiet",
+                "--message",
+                "[qa] Improved Y #20\n\n#20 was reported by a user who also fixes",
+            ],
         ]
         for option in options:
             with patch("argparse._sys.argv", option), self.subTest(option):
