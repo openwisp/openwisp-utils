@@ -100,29 +100,23 @@ django.jQuery(document).ready(function () {
 
   django.jQuery(".auto-filter").on("select2:open", function (event) {
     var filter = django.jQuery(event.target),
-      optionsContainer = filter
-        .closest(".auto-filter")
-        .find(".auto-filter-choices");
+      optionsContainer = filter.closest(".auto-filter").find(".auto-filter-choices");
     django.jQuery(optionsContainer).css("min-height", "14.75rem");
     window.requestAnimationFrame(function () {
       var dropDownContainer = django
           .jQuery(".select2-container--open")
           .has(".select2-dropdown")
           .last(),
-        selection = filter
-          .closest(".auto-filter")
-          .find(".select2-selection")[0],
+        selection = filter.closest(".auto-filter").find(".select2-selection")[0],
         selectionRect = selection && selection.getBoundingClientRect();
       if (!dropDownContainer.length || !selectionRect) {
         return;
       }
       dropDownContainer.removeAttr("style");
-      dropDownContainer
-        .addClass("ow-auto-filter-positioned")
-        .css({
-          top: `${selectionRect.bottom}px`,
-          left: `${selectionRect.left}px`,
-        });
+      dropDownContainer.addClass("ow-auto-filter-positioned").css({
+        top: `${selectionRect.bottom}px`,
+        left: `${selectionRect.left}px`,
+      });
       if (!filter.val()) {
         setAllPlaceholder(selection);
       }
@@ -132,9 +126,9 @@ django.jQuery(document).ready(function () {
 
   django.jQuery(".auto-filter").on("select2:close", function (event) {
     django.jQuery(".auto-filter-choices").css("min-height", "");
-    django.jQuery(".ow-auto-filter-positioned").removeClass(
-      "ow-auto-filter-positioned",
-    );
+    django
+      .jQuery(".ow-auto-filter-positioned")
+      .removeClass("ow-auto-filter-positioned");
     disconnectAllOptionObserver(event.target);
   });
 

@@ -460,7 +460,8 @@ class TestBasicFilter(SeleniumTestMixin, ChannelsLiveServerTestCase, CreateMixin
             books_type_title = self._get_filter_title("type-of-book")
             owner_filter_xpath = '//*[@id="select2-id-owner_id-dal-filter-container"]'
             owner_filter_option_xpath = (
-                '//*[@id="select2-id-owner_id-dal-filter-results"]/li[4]'
+                '//*[@id="select2-id-owner_id-dal-filter-results"]'
+                '/li[normalize-space(.)="tester2"]'
             )
             owner_filter = self.find_element(By.XPATH, owner_filter_xpath)
             books_type_title.click()
@@ -757,8 +758,7 @@ class TestAutocompleteFilter(
         select_id = "id-owner_id-dal-filter"
         filter_css_selector = f"#select2-{select_id}-container"
         filter_null_option_xpath = (
-            f'//*[@id="select2-{select_id}-results"]'
-            '/li[normalize-space(.)="-"]'
+            f'//*[@id="select2-{select_id}-results"]' '/li[normalize-space(.)="-"]'
         )
         result_xpath = '//*[@id="result_list"]/tbody/tr/th/a[contains(text(), "{}")]'
         self.open(url)
@@ -771,8 +771,12 @@ class TestAutocompleteFilter(
         )
         self.wait_for_visibility(By.CSS_SELECTOR, filter_css_selector).click()
         self.wait_for_presence(By.CSS_SELECTOR, ".select2-container--open")
-        self.assertIn(self.admin.username, self.web_driver.page_source)
-        self.assertIn(user.username, self.web_driver.page_source)
+        for username in (self.admin.username, user.username):
+            self.wait_for_presence(
+                By.XPATH,
+                f'//*[@id="select2-{select_id}-results"]'
+                f'/li[normalize-space(.)="{username}"]',
+            )
         self.wait_for_visibility(By.CSS_SELECTOR, filter_css_selector).click()
         self.wait_for_visibility(By.CSS_SELECTOR, filter_css_selector).click()
         open_dropdown = self.wait_for_presence(
@@ -797,9 +801,7 @@ class TestAutocompleteFilter(
             f'/li[normalize-space(.)="{self.admin.username}"]',
         ).click()
         self.wait_for_presence(By.CSS_SELECTOR, filter_css_selector).click()
-        self.wait_for_presence(
-            By.CSS_SELECTOR, ".ow-auto-filter-all-option"
-        ).click()
+        self.wait_for_presence(By.CSS_SELECTOR, ".ow-auto-filter-all-option").click()
         selection = self.find_element(By.CSS_SELECTOR, filter_css_selector)
         self.wait_until(lambda driver: selection.text == "All")
         self.assertEqual(selection.text, "All")
