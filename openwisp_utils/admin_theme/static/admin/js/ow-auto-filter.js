@@ -6,12 +6,18 @@ django.jQuery(document).ready(function () {
 
   function setAllPlaceholder(target) {
     var selection = django.jQuery(target).closest(".select2-selection"),
-      allPlaceholder = gettext("All");
-    selection
-      .find(".select2-selection__rendered")
-      .addClass("select2-selection__placeholder")
+      allPlaceholder = gettext("All"),
+      rendered = selection.find(".select2-selection__rendered");
+    rendered
+      .removeClass("select2-selection__placeholder")
       .attr("title", allPlaceholder)
-      .text(allPlaceholder);
+      .empty()
+      .append(
+        django.jQuery("<span>", {
+          class: "select2-selection__placeholder",
+          text: allPlaceholder,
+        }),
+      );
   }
 
   function initSelect2NullOption() {
@@ -36,13 +42,22 @@ django.jQuery(document).ready(function () {
 
   function syncAllOption(target) {
     var filter = django.jQuery(target),
-      results = django
+      dropdown = django
         .jQuery(".select2-container--open.ow-auto-filter-positioned")
-        .find(".select2-results__options"),
+        .last(),
+      results = dropdown.find(".select2-results__options"),
       allOption,
-      isAllSelected = !filter.val();
+      isAllSelected = !filter.val(),
+      searchTerm = dropdown.find(".select2-search__field").val(),
+      shouldHighlightAll =
+        isAllSelected &&
+        !searchTerm &&
+        Boolean(filter.data("ow-auto-filter-highlight-all"));
     if (!results.length) {
       return;
+    }
+    if (searchTerm) {
+      filter.removeData("ow-auto-filter-highlight-all");
     }
     allOption = results.children(".ow-auto-filter-all-option");
     if (!allOption.length) {
@@ -60,12 +75,18 @@ django.jQuery(document).ready(function () {
       results.prepend(allOption);
     }
     allOption.attr("aria-selected", isAllSelected);
-    allOption.toggleClass("select2-results__option--highlighted", isAllSelected);
-    if (isAllSelected) {
+    if (shouldHighlightAll) {
+      allOption.addClass("select2-results__option--highlighted");
       results
         .children(".select2-results__option")
         .not(allOption)
         .removeClass("select2-results__option--highlighted");
+      if (
+        results.children(".select2-results__option[aria-selected]").not(allOption)
+          .length
+      ) {
+        filter.removeData("ow-auto-filter-highlight-all");
+      }
     }
   }
 
@@ -79,6 +100,9 @@ django.jQuery(document).ready(function () {
       return;
     }
     disconnectAllOptionObserver(target);
+    if (!filter.val()) {
+      filter.data("ow-auto-filter-highlight-all", true);
+    }
     syncAllOption(target);
     observer = new MutationObserver(function () {
       syncAllOption(target);
@@ -88,15 +112,21 @@ django.jQuery(document).ready(function () {
   }
 
   function disconnectAllOptionObserver(target) {
-    var observer = django.jQuery(target).data("ow-auto-filter-all-observer");
+    var filter = django.jQuery(target),
+      observer = filter.data("ow-auto-filter-all-observer");
     if (observer) {
       observer.disconnect();
-      django.jQuery(target).removeData("ow-auto-filter-all-observer");
+      filter.removeData("ow-auto-filter-all-observer");
     }
+    filter.removeData("ow-auto-filter-highlight-all");
   }
 
-  setAllPlaceholder(".auto-filter .select2-selection");
   initSelect2NullOption();
+  django.jQuery(".auto-filter select").each(function () {
+    if (!this.value) {
+      setAllPlaceholder(django.jQuery(this).parent().find(".select2-selection"));
+    }
+  });
 
   django.jQuery(".auto-filter").on("select2:open", function (event) {
     var filter = django.jQuery(event.target),
@@ -108,15 +138,15 @@ django.jQuery(document).ready(function () {
           .has(".select2-dropdown")
           .last(),
         selection = filter.closest(".auto-filter").find(".select2-selection")[0],
-        selectionRect = selection && selection.getBoundingClientRect();
-      if (!dropDownContainer.length || !selectionRect) {
+        select2 = filter.data("select2");
+      if (!dropDownContainer.length || !selection) {
         return;
       }
-      dropDownContainer.removeAttr("style");
-      dropDownContainer.addClass("ow-auto-filter-positioned").css({
-        top: `${selectionRect.bottom}px`,
-        left: `${selectionRect.left}px`,
-      });
+      dropDownContainer.addClass("ow-auto-filter-positioned");
+      if (select2 && select2.dropdown) {
+        select2.dropdown._positionDropdown();
+        select2.dropdown._resizeDropdown();
+      }
       if (!filter.val()) {
         setAllPlaceholder(selection);
       }

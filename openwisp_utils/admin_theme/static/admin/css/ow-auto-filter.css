@@ -63,7 +63,7 @@
   border: none !important;
   margin-top: 0 !important;
   pointer-events: auto;
-  position: fixed !important;
+  position: absolute !important;
   z-index: 4;
 }
 .ow-auto-filter-positioned .select2-search--dropdown {
