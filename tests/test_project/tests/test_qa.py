@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core import checks
 from django.core.management.base import SystemCheckError
-from django.db import connections
+from django.db.utils import ConnectionHandler
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import override_system_checks
 from openwisp_utils.qa import (
@@ -678,19 +678,34 @@ class TestQa(TestCase):
 
 class TestCheckPendingMigrations(TransactionTestCase):
     def test_open_connection_switches_to_in_memory_db(self):
-        connection = connections["default"]
-        connection.ensure_connection()
-        files_during_call = []
+        # the test database is already in memory, so use an on-disk one
+        with tempfile.TemporaryDirectory() as directory:
+            databases = {
+                "default": {
+                    "ENGINE": "django.db.backends.sqlite3",
+                    "NAME": path.join(directory, "local.db"),
+                }
+            }
+            dbs = ConnectionHandler(databases)
+            dbs["default"].ensure_connection()
+            files_during_call = []
 
-        def record_db_file(*args, **kwargs):
-            with connections["default"].cursor() as cursor:
-                cursor.execute("PRAGMA database_list")
-                files_during_call.append(cursor.fetchone()[2])
+            def record_db_file(*args, **kwargs):
+                with dbs["default"].cursor() as cursor:
+                    cursor.execute("PRAGMA database_list")
+                    files_during_call.append(cursor.fetchone()[2])
 
-        with patch("django.core.management.call_command", record_db_file):
-            check_pending_migrations()
-        # an empty file name means SQLite is using an in-memory database
-        self.assertEqual(files_during_call, [""])
+            try:
+                with (
+                    patch.object(settings, "DATABASES", databases),
+                    patch("django.db.connections", dbs),
+                    patch("django.core.management.call_command", record_db_file),
+                ):
+                    check_pending_migrations()
+                # an empty file name means SQLite is using an in-memory database
+                self.assertEqual(files_during_call, [""])
+            finally:
+                dbs.close_all()
 
     def test_system_checks_are_run(self):
         def failing_check(app_configs, **kwargs):
