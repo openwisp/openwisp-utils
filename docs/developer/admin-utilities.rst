@@ -90,6 +90,35 @@ To replicate the "copy UUID" behavior previously provided by the removed
 An admin class that provides an URL as a read-only input field (to make it
 easy and quick to copy/paste).
 
+``openwisp_utils.admin.Select2AdminMixin``
+------------------------------------------
+
+An admin mixin which renders the choice fields listed in
+``select2_fields`` as `select2 <https://select2.org/>`_ autocomplete
+fields, which makes fields with many choices much easier to use.
+
+It can be used on both ``ModelAdmin`` and inline classes:
+
+.. code-block:: python
+
+    from django.contrib import admin
+    from openwisp_utils.admin import Select2AdminMixin
+
+
+    class MyModelAdmin(Select2AdminMixin, admin.ModelAdmin):
+        select2_fields = ("category",)
+
+The select2 assets and theme shipped by ``django.contrib.admin`` are
+reused, so these fields look just like the autocomplete fields which
+Django renders for relations (``autocomplete_fields``).
+
+``select2_fields`` can only list fields which define ``choices``: using it
+on any other field would render an empty select2 field and silently drop
+the value of the field from the form. A Django system check is therefore
+performed on startup, which fails with ``openwisp_utils.E001`` if a field
+does not exist and with ``openwisp_utils.E002`` if it does not define
+``choices``.
+
 ``openwisp_utils.admin.HelpTextStackedInline``
 ----------------------------------------------
 
