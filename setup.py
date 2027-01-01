@@ -26,7 +26,7 @@ extras_require = {
         "pytest-django>=4.10,<4.15",
     ],
     "celery": ["celery~=5.7.0"],
-    "selenium": ["selenium>=4.32,<4.52"],
+    "selenium": ["selenium>=4.32,<4.56"],
     "releaser": [
         "git-cliff~=2.14.2",
         "questionary~=2.1.0",
