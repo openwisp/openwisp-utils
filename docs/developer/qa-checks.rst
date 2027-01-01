@@ -208,8 +208,8 @@ It accepts an optional ``--migration-module`` flag indicating the django
 app name that should be passed to ``./manage.py makemigrations``, e.g.:
 ``./manage.py makemigrations $MIGRATION_MODULE``.
 
-With SQLite and SpatiaLite, the check runs against in-memory databases,
-so it is not affected by the migration history of the local development
+With SQLite and SpatiaLite, the check runs against in-memory databases, so
+it is not affected by the migration history of the local development
 database. Other database engines are used as configured.
 
 .. _utils_checkrst:
