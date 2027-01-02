@@ -214,3 +214,32 @@ def _find_issue_mentions(message):
         if word.lower() in allowed_closure:
             good_mentions += 1
     return {"issues": issues, "good_mentions": good_mentions}
+
+
+def check_pending_migrations(modules=""):
+    """Run ``makemigrations --dry-run`` against in-memory SQLite databases.
+
+    ``modules`` is a space separated list of app labels.
+
+    Checking against the local database can fail with
+    ``InconsistentMigrationHistory`` when that database was migrated with
+    a different set of apps, e.g. without ``SAMPLE_APP``.
+    """
+    from django.conf import settings
+    from django.core.management import call_command
+    from django.db import connections
+
+    # close open connections first: they would keep using the database on
+    # disk, and Django ignores close() once NAME is ":memory:"
+    connections.close_all()
+    original_names = {}
+    for alias, database in settings.DATABASES.items():
+        if database["ENGINE"].endswith(("sqlite3", "spatialite")):
+            original_names[alias] = database["NAME"]
+            database["NAME"] = ":memory:"
+    try:
+        call_command("makemigrations", "--dry-run", *modules.split(), skip_checks=False)
+    finally:
+        connections.close_all()
+        for alias, name in original_names.items():
+            settings.DATABASES[alias]["NAME"] = name

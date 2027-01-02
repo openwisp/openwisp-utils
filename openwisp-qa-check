@@ -189,7 +189,7 @@ runcheckpendingmigrations() {
   if [ ! -f "./tests/manage.py" ]; then
     echo "File manage.py not found, skipping Make Migration Check."
   else
-    OUTPUT=$(python tests/manage.py makemigrations --dry-run $MODULE)
+    OUTPUT=$(python tests/manage.py shell -v 0 -c "from openwisp_utils.qa import check_pending_migrations; check_pending_migrations('$MODULE')")
     echo $OUTPUT | grep "No changes detected" &>/dev/null &&
       echo "SUCCESS: Migrations check successful!" ||
       {
