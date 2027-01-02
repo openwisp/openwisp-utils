@@ -634,3 +634,22 @@ class TestQa(TestCase):
             self.assertIn(
                 "./file with spaces.py needs newline at the end", result.stdout
             )
+
+    def test_pre_push_hook_runtests(self):
+        hook = path.abspath(
+            path.join(path.dirname(__file__), "../../../openwisp-pre-push-hook")
+        )
+        # this test can run inside a real pre-push hook
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            subprocess.run(["git", "init", "-q"], cwd=temp_dir, env=env, check=True)
+            for name, body in (("run-qa-checks", ""), ("runtests", "exit 1")):
+                script = path.join(temp_dir, name)
+                with open(script, "w") as f:
+                    f.write(f"#!/bin/sh\n{body}\n")
+                os.chmod(script, 0o755)
+            result = subprocess.run(
+                [hook], cwd=temp_dir, env=env, capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Some tests failed", result.stdout)
